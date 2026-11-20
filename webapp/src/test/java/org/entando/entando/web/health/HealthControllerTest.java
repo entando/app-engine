@@ -3,9 +3,11 @@ package org.entando.entando.web.health;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.entando.entando.aps.system.services.health.HealthService;
+import org.entando.entando.aps.system.services.health.IReadinessCheck;
 import org.entando.entando.aps.system.services.tenants.ITenantService;
 import org.entando.entando.aps.system.services.tenants.TenantService;
 import org.entando.entando.aps.system.services.tenants.TenantStatus;
@@ -70,4 +72,69 @@ class HealthControllerTest {
         assertEquals(4, resp.getBody().getStats().getCount());
     }
 
+    @Test
+    void isReadyWithAllChecksReadyShouldReturnStatus200() {
+        when(healthService.isHealthy()).thenReturn(true);
+        healthController.setReadinessChecks(List.of(readinessCheck("redis", true)));
+
+        ResponseEntity<ReadinessDto> resp = healthController.isReady();
+
+        assertEquals(HttpStatus.OK.value(), resp.getStatusCodeValue());
+        assertEquals(Map.of("database", true, "redis", true), resp.getBody().getChecks());
+    }
+
+    @Test
+    void isReadyWithOneCheckNotReadyShouldReturnStatus503() {
+        when(healthService.isHealthy()).thenReturn(true);
+        healthController.setReadinessChecks(List.of(readinessCheck("redis", false)));
+
+        ResponseEntity<ReadinessDto> resp = healthController.isReady();
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), resp.getStatusCodeValue());
+        assertEquals(Map.of("database", true, "redis", false), resp.getBody().getChecks());
+    }
+
+    @Test
+    void isReadyWithDatabaseNotReadyShouldReturnStatus503() {
+        when(healthService.isHealthy()).thenReturn(false);
+        healthController.setReadinessChecks(List.of(readinessCheck("redis", true)));
+
+        ResponseEntity<ReadinessDto> resp = healthController.isReady();
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), resp.getStatusCodeValue());
+        assertEquals(Map.of("database", false, "redis", true), resp.getBody().getChecks());
+    }
+
+    @Test
+    void isReadyWithoutReadinessChecksShouldReportDatabaseOnly() {
+        when(healthService.isHealthy()).thenReturn(true);
+
+        ResponseEntity<ReadinessDto> resp = healthController.isReady();
+
+        assertEquals(HttpStatus.OK.value(), resp.getStatusCodeValue());
+        assertEquals(Map.of("database", true), resp.getBody().getChecks());
+    }
+
+    @Test
+    void isReadyShouldNotDependOnHealthCheckType() {
+        HealthController standardController = new HealthController(healthService, tenantService, "standard");
+        when(healthService.isHealthy()).thenReturn(false);
+
+        assertEquals(HttpStatus.OK.value(), standardController.isHealthy(Optional.empty()).getStatusCodeValue());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), standardController.isReady().getStatusCodeValue());
+    }
+
+    private static IReadinessCheck readinessCheck(String name, boolean ready) {
+        return new IReadinessCheck() {
+            @Override
+            public String getName() {
+                return name;
+            }
+
+            @Override
+            public boolean isReady() {
+                return ready;
+            }
+        };
+    }
 }

@@ -12,7 +12,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
 @Configuration
@@ -32,6 +34,7 @@ public class SingleNodeConfig extends BaseRedisCacheConfig {
     }
 
     @Bean(destroyMethod = "destroy")
+    @DependsOn("getRedisClient")
     public LettuceConnectionFactory connectionFactory() {
         logger.info("** Redis with single node configuration **");
         RedisStandaloneConfiguration redisStandaloneConfiguration = new RedisStandaloneConfiguration();
@@ -41,7 +44,7 @@ public class SingleNodeConfig extends BaseRedisCacheConfig {
         if (!StringUtils.isBlank(this.redisPassword)) {
             redisStandaloneConfiguration.setPassword(this.redisPassword);
         }
-        return new LettuceConnectionFactory(redisStandaloneConfiguration);
+        return new LettuceConnectionFactory(redisStandaloneConfiguration, clientConfiguration());
     }
 
     @Bean(destroyMethod = "shutdown")
@@ -51,7 +54,8 @@ public class SingleNodeConfig extends BaseRedisCacheConfig {
         if (!StringUtils.isBlank(this.redisPassword)) {
             redisUri.setPassword(this.redisPassword.toCharArray());
         }
-        return new RedisClient(resources, redisUri) {
-        };
+        redisUri.setTimeout(commandTimeout());
+        return new RedisStartupGate().await(new RedisClient(resources, redisUri) {
+        }, redisUri, RedisEnvironmentVariables.startupWaitSeconds());
     }
 }

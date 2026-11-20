@@ -19,6 +19,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 
 @Order(70)
 @Configuration
@@ -29,6 +30,7 @@ public class KeycloakSecurityConfig extends AuthorizationServerConfiguration {
 
     public static final String API_PATH = "/api";
     private static final String HEALTH_PATH = API_PATH + "/health";
+    private static final String READINESS_PATH = HEALTH_PATH + "/readiness";
 
     private final KeycloakAuthenticationFilter keycloakAuthenticationFilter;
     private final KeycloakConfiguration configuration;
@@ -52,7 +54,8 @@ public class KeycloakSecurityConfig extends AuthorizationServerConfiguration {
     @Bean
     @Order(60)
     public SecurityFilterChain healthSecurityFilterChain(HttpSecurity http) throws Exception {
-        http.securityMatcher(new AntPathRequestMatcher(HEALTH_PATH))
+        http.securityMatcher(new OrRequestMatcher(new AntPathRequestMatcher(HEALTH_PATH),
+                        new AntPathRequestMatcher(READINESS_PATH)))
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(RequestCacheConfigurer::disable)
@@ -74,6 +77,7 @@ public class KeycloakSecurityConfig extends AuthorizationServerConfiguration {
             http.authorizeHttpRequests(authorize -> {
                 authorize
                         .requestMatchers(new AntPathRequestMatcher(HEALTH_PATH)).permitAll()
+                        .requestMatchers(new AntPathRequestMatcher(READINESS_PATH)).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/v3/api-docs")).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/v3/api-docs/**")).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/swagger-ui/**")).permitAll()
@@ -113,6 +117,7 @@ public class KeycloakSecurityConfig extends AuthorizationServerConfiguration {
             http.authorizeHttpRequests(authorize -> {
                 authorize
                         .requestMatchers(new AntPathRequestMatcher(HEALTH_PATH)).permitAll()
+                        .requestMatchers(new AntPathRequestMatcher(READINESS_PATH)).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/v3/api-docs")).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/v3/api-docs/**")).permitAll()
                         .requestMatchers(new AntPathRequestMatcher("/api/swagger-ui/**")).permitAll()

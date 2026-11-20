@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 
 import com.agiletec.aps.util.ApsTenantApplicationUtils;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisConnectionException;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.codec.RedisCodec;
 import io.lettuce.core.sentinel.api.StatefulRedisSentinelConnection;
@@ -87,6 +88,20 @@ class SentinelSchedulerTest {
     void getInitScheduler() throws Exception {
         Assertions.assertNotNull(new SentinelScheduler(lettuceClient, cacheFrontendManager));
         verify(master, times(1)).get("ip");
+    }
+
+    @Test
+    void unreachableSentinelShouldNotFailConstruction() throws Exception {
+        StatefulRedisSentinelConnection connection = lettuceClient.connectSentinel();
+        doThrow(new RedisConnectionException("injected")).doReturn(connection)
+                .when(lettuceClient).connectSentinel();
+        SentinelScheduler scheduler = Assertions.assertDoesNotThrow(
+                () -> new SentinelScheduler(lettuceClient, cacheFrontendManager));
+        verify(master, never()).get("ip");
+        scheduler.run();
+        verify(master, times(1)).get("ip");
+        verify(cacheFrontendManager, times(1)).rebuildCacheFrontend();
+        scheduler.cancel();
     }
 
     @Test

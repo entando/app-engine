@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.redis.connection.RedisNode;
 import org.springframework.data.redis.connection.RedisSentinelConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -37,6 +38,7 @@ public class SentinelConfig extends BaseRedisCacheConfig {
     }
 
     @Bean(destroyMethod = "destroy")
+    @DependsOn("getRedisClient")
     public LettuceConnectionFactory connectionFactory() {
         logger.warn("** Redis Cluster with sentinel configuration **");
         String[] addresses = this.redisAddresses.split(",");
@@ -54,7 +56,7 @@ public class SentinelConfig extends BaseRedisCacheConfig {
         if (!StringUtils.isBlank(this.redisPassword)) {
             sentinelConfig.setPassword(this.redisPassword);
         }
-        return new LettuceConnectionFactory(sentinelConfig);
+        return new LettuceConnectionFactory(sentinelConfig, clientConfiguration());
     }
 
     @Bean
@@ -77,6 +79,7 @@ public class SentinelConfig extends BaseRedisCacheConfig {
             }
         }
         uriBuilder.withSentinelMasterId(this.redisMasterName);
+        uriBuilder.withTimeout(commandTimeout());
         if (!StringUtils.isBlank(this.redisPassword)) {
             uriBuilder.withPassword(this.redisPassword.toCharArray());
         }
@@ -87,7 +90,8 @@ public class SentinelConfig extends BaseRedisCacheConfig {
     public RedisClient getRedisClient(DefaultClientResources resources, RedisURI redisURI) {
         logger.warn(
                 "** Client-side caching doesn't work on Redis Cluster and sharding data environments but only for Master/Slave environments (with sentinel) **");
-        return RedisClient.create(resources, redisURI);
+        return new RedisStartupGate().await(RedisClient.create(resources, redisURI), redisURI,
+                RedisEnvironmentVariables.startupWaitSeconds());
     }
 
 }

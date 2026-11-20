@@ -16,6 +16,10 @@ package org.entando.entando.aps.servlet.security;
 import com.agiletec.aps.system.services.user.IAuthenticationProviderManager;
 import com.agiletec.aps.system.services.user.IUserManager;
 import jakarta.servlet.Filter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.entando.entando.keycloak.services.KeycloakConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +45,9 @@ import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -243,6 +250,19 @@ class KeycloakSecurityConfigTest {
     }
 
     @Test
+    void readinessProbeShouldNotCreateSession() throws Exception {
+        try (AnnotationConfigWebApplicationContext context = securityChainsContext()) {
+            MockHttpServletRequest request = apiRequest(context, "/health/readiness");
+            MockFilterChain chain = new MockFilterChain();
+
+            context.getBean("springSecurityFilterChain", Filter.class).doFilter(request, new MockHttpServletResponse(), chain);
+
+            assertNotNull(chain.getRequest());
+            assertNull(request.getSession(false));
+        }
+    }
+
+    @Test
     void healthPostWithoutCsrfTokenShouldBeRejected() throws Exception {
         try (AnnotationConfigWebApplicationContext context = securityChainsContext()) {
             MockHttpServletRequest request = apiRequest(context, "/health");
@@ -349,4 +369,58 @@ class KeycloakSecurityConfigTest {
         }
     }
 
+    @Test
+    void keycloakEnabled_readinessShouldBePermittedBeforeSecureUris() throws Exception {
+        when(configuration.isEnabled()).thenReturn(true);
+        when(configuration.getSecureUris()).thenReturn("/api/**");
+
+        List<String> rules = authorizationRules();
+
+        assertTrue(rules.indexOf("/api/health/readiness=permitAll") >= 0, rules.toString());
+        assertTrue(rules.indexOf("/api/health/readiness=permitAll") < rules.indexOf("/api/**=authenticated"),
+                rules.toString());
+    }
+
+    @Test
+    void keycloakDisabled_readinessShouldBePermitted() throws Exception {
+        when(configuration.isEnabled()).thenReturn(false);
+
+        List<String> rules = authorizationRules();
+
+        assertEquals(rules.indexOf("/api/health=permitAll") + 1, rules.indexOf("/api/health/readiness=permitAll"),
+                rules.toString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> authorizationRules() throws Exception {
+        HttpSecurity httpSecurity = mock(HttpSecurity.class, Mockito.RETURNS_DEEP_STUBS);
+        securityConfig.keycloakSecurityFilterChain(httpSecurity);
+        ArgumentCaptor<Customizer> customizer = ArgumentCaptor.forClass(Customizer.class);
+        verify(httpSecurity).authorizeHttpRequests(customizer.capture());
+
+        AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry registry =
+                mock(AuthorizeHttpRequestsConfigurer.AuthorizationManagerRequestMatcherRegistry.class);
+        List<String> rules = new ArrayList<>();
+        when(registry.requestMatchers((RequestMatcher) any())).thenAnswer(invocation -> {
+            String patterns = Arrays.stream(invocation.getArguments())
+                    .map(matcher -> ((AntPathRequestMatcher) matcher).getPattern())
+                    .collect(Collectors.joining(","));
+            AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizedUrl authorizedUrl =
+                    mock(AuthorizeHttpRequestsConfigurer.AuthorizedUrl.class);
+            Mockito.lenient().when(authorizedUrl.permitAll()).thenAnswer(i -> {
+                rules.add(patterns + "=permitAll");
+                return registry;
+            });
+            Mockito.lenient().when(authorizedUrl.authenticated()).thenAnswer(i -> {
+                rules.add(patterns + "=authenticated");
+                return registry;
+            });
+            return authorizedUrl;
+        });
+        Mockito.lenient().when(registry.anyRequest()).thenReturn(
+                mock(AuthorizeHttpRequestsConfigurer.AuthorizedUrl.class, Mockito.RETURNS_DEEP_STUBS));
+
+        customizer.getValue().customize(registry);
+        return rules;
+    }
 }

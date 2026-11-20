@@ -26,6 +26,9 @@ public final class RedisEnvironmentVariables {
     private static final String REDIS_FEC_CHECK_DELAY_SEC = "REDIS_FEC_CHECK_DELAY_SEC";
     private static final String REDIS_USE_SENTINEL_EVENTS = "REDIS_USE_SENTINEL_EVENTS";
     private static final String REDIS_IO_THREAD_POOL_SIZE = "REDIS_IO_THREAD_POOL_SIZE";
+    private static final String REDIS_STARTUP_WAIT_SEC = "REDIS_STARTUP_WAIT_SEC";
+    private static final String REDIS_COMMAND_TIMEOUT_SEC = "REDIS_COMMAND_TIMEOUT_SEC";
+    private static final int DEFAULT_COMMAND_TIMEOUT_SEC = 60;
 
     private RedisEnvironmentVariables() {
     }
@@ -75,6 +78,23 @@ public final class RedisEnvironmentVariables {
             return Integer.parseInt(System.getenv(REDIS_FEC_CHECK_DELAY_SEC));
         } catch (NumberFormatException ex) {
             return 30;
+        }
+    }
+
+    public static int startupWaitSeconds() {
+        return getInt(REDIS_STARTUP_WAIT_SEC, 0);
+    }
+
+    public static int commandTimeoutSeconds() {
+        int timeout = getInt(REDIS_COMMAND_TIMEOUT_SEC, DEFAULT_COMMAND_TIMEOUT_SEC);
+        return timeout > 0 ? timeout : DEFAULT_COMMAND_TIMEOUT_SEC;
+    }
+
+    private static int getInt(String name, int defaultValue) {
+        try {
+            return Integer.parseInt(System.getenv(name));
+        } catch (NumberFormatException ex) {
+            return defaultValue;
         }
     }
 

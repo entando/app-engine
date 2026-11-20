@@ -13,6 +13,7 @@
  */
 package org.entando.entando.web.health;
 
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.entando.entando.aps.system.services.health.IHealthService;
@@ -40,5 +41,13 @@ class HealthControllerIntegrationTest extends AbstractControllerIntegrationTest 
     void isHealthy() throws Exception {
 
         mockMvcHelper.getMockMvc(healthEndpoint).andExpect(status().isOk());
+    }
+
+    @Test
+    void isReady() throws Exception {
+
+        mockMvcHelper.getMockMvc(healthEndpoint + "/readiness")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.checks.database").value(true));
     }
 }

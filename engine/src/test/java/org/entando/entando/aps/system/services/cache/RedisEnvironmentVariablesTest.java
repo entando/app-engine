@@ -15,8 +15,16 @@ package org.entando.entando.aps.system.services.cache;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
+import uk.org.webcompere.systemstubs.jupiter.SystemStub;
+import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 
+@ExtendWith(SystemStubsExtension.class)
 class RedisEnvironmentVariablesTest {
+
+    @SystemStub
+    private EnvironmentVariables environmentVariables;
 
     @Test
     void testActive() {
@@ -66,5 +74,45 @@ class RedisEnvironmentVariablesTest {
     @Test
     void testUseSentinelEvents() {
         Assertions.assertTrue(RedisEnvironmentVariables.useSentinelEvents());
+    }
+
+    @Test
+    void testStartupWaitSecondsDefault() {
+        Assertions.assertEquals(0, RedisEnvironmentVariables.startupWaitSeconds());
+    }
+
+    @Test
+    void testStartupWaitSeconds() {
+        environmentVariables.set("REDIS_STARTUP_WAIT_SEC", "120");
+        Assertions.assertEquals(120, RedisEnvironmentVariables.startupWaitSeconds());
+    }
+
+    @Test
+    void testStartupWaitSecondsNotNumeric() {
+        environmentVariables.set("REDIS_STARTUP_WAIT_SEC", "two minutes");
+        Assertions.assertEquals(0, RedisEnvironmentVariables.startupWaitSeconds());
+    }
+
+    @Test
+    void testCommandTimeoutSecondsDefault() {
+        Assertions.assertEquals(60, RedisEnvironmentVariables.commandTimeoutSeconds());
+    }
+
+    @Test
+    void testCommandTimeoutSeconds() {
+        environmentVariables.set("REDIS_COMMAND_TIMEOUT_SEC", "10");
+        Assertions.assertEquals(10, RedisEnvironmentVariables.commandTimeoutSeconds());
+    }
+
+    @Test
+    void testCommandTimeoutSecondsNotPositive() {
+        environmentVariables.set("REDIS_COMMAND_TIMEOUT_SEC", "0");
+        Assertions.assertEquals(60, RedisEnvironmentVariables.commandTimeoutSeconds());
+    }
+
+    @Test
+    void testCommandTimeoutSecondsNotNumeric() {
+        environmentVariables.set("REDIS_COMMAND_TIMEOUT_SEC", "");
+        Assertions.assertEquals(60, RedisEnvironmentVariables.commandTimeoutSeconds());
     }
 }
