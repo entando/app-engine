@@ -30,6 +30,7 @@ import com.agiletec.aps.system.services.lang.ILangManager;
 import com.agiletec.aps.system.services.lang.Lang;
 import com.agiletec.aps.system.services.page.PageUtilizer;
 import com.agiletec.aps.system.services.user.UserDetails;
+import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
 import com.agiletec.plugins.jacms.aps.system.services.content.ContentManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.ContentUtilizer;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.IContentAuthorizationHelper;
@@ -40,6 +41,7 @@ import com.agiletec.plugins.jacms.aps.system.services.content.model.ContentRecor
 import com.agiletec.plugins.jacms.aps.system.services.content.model.attribute.ImageAttribute;
 import com.agiletec.plugins.jacms.aps.system.services.content.parse.attribute.ResourceAttributeHandler;
 import com.agiletec.plugins.jacms.aps.system.services.contentmodel.ContentModel;
+import com.agiletec.plugins.jacms.aps.system.services.contentmodel.ContentRestriction;
 import com.agiletec.plugins.jacms.aps.system.services.contentmodel.IContentModelManager;
 import com.agiletec.plugins.jacms.aps.system.services.dispenser.ContentRenderizationInfo;
 import com.agiletec.plugins.jacms.aps.system.services.dispenser.IContentDispenser;
@@ -61,9 +63,11 @@ import org.entando.entando.aps.system.exception.RestServerError;
 import org.entando.entando.aps.system.services.component.IComponentDto;
 import org.entando.entando.ent.exception.EntException;
 import org.entando.entando.plugins.jacms.aps.system.services.resource.ResourcesService;
+import org.entando.entando.plugins.jacms.web.content.ContentController;
 import org.entando.entando.plugins.jacms.web.content.validator.RestContentListRequest;
 import org.entando.entando.plugins.jacms.web.resource.model.FileAssetDto;
 import org.entando.entando.plugins.jacms.web.resource.model.ImageAssetDto;
+import org.entando.entando.web.common.exceptions.ResourcePermissionsException;
 import org.entando.entando.web.common.exceptions.ValidationGenericException;
 import org.entando.entando.web.common.model.Filter;
 import org.entando.entando.web.common.model.PagedMetadata;
@@ -74,6 +78,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalMatchers;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -83,6 +88,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.lang.Nullable;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.ObjectError;
 
 /**
  * @author E.Santoboni
@@ -601,7 +607,99 @@ class ContentServiceTest {
         Mockito.verify(contentManager, Mockito.times(0)).removeOnLineContent(Mockito.any(Content.class));
         Mockito.verify(contentManager, Mockito.times(1)).deleteContent(Mockito.any(Content.class));
     }
-    
+
+    @Test
+    void updateContentShouldRejectOwnerGroupTheUserIsNotAuthorizedOn() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        when(this.authorizationManager.isAuthOnGroup(user, "customers")).thenReturn(false);
+        ContentDto request = this.createUpdateRequest("ART7", "customers");
+        BindingResult bindingResult = new BeanPropertyBindingResult(request, "content");
+
+        ResourcePermissionsException ex = Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContent(request, user, bindingResult));
+
+        ObjectError error = ex.getBindingResult().getAllErrors().get(0);
+        Assertions.assertEquals(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, error.getCode());
+        Assertions.assertArrayEquals(new Object[]{"customers"}, error.getArguments());
+        Mockito.verify(this.contentManager, Mockito.never()).saveContent(Mockito.any());
+    }
+
+    @Test
+    void updateContentShouldSaveOwnerGroupTheUserIsAuthorizedOn() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        when(this.authorizationManager.isAuthOnGroup(user, "customers")).thenReturn(true);
+        ContentDto request = this.createUpdateRequest("ART7", "customers");
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Content saved = this.captureSavedContent();
+        Assertions.assertEquals("customers", saved.getMainGroup());
+        Assertions.assertEquals(ContentRestriction.RESTRICTED_VALUE, saved.getRestriction());
+    }
+
+    @Test
+    void updateContentShouldNotCheckUnchangedOwnerGroup() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        ContentDto request = this.createUpdateRequest("ART7", "coach");
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Assertions.assertEquals("coach", this.captureSavedContent().getMainGroup());
+        Mockito.verify(this.authorizationManager, Mockito.never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+    }
+
+    @Test
+    void updateContentWithoutOwnerGroupShouldKeepStoredGroupAndRestriction() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", Group.FREE_GROUP_NAME);
+        ContentDto request = this.createUpdateRequest("ART7", null);
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Content saved = this.captureSavedContent();
+        Assertions.assertEquals(Group.FREE_GROUP_NAME, saved.getMainGroup());
+        Assertions.assertEquals(ContentRestriction.OPEN_VALUE, saved.getRestriction());
+        Mockito.verify(this.authorizationManager, Mockito.never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+    }
+
+    private UserDetails mockEditorOnStoredContent(String id, String mainGroup) throws Exception {
+        UserDetails user = Mockito.mock(UserDetails.class);
+        Mockito.lenient().when(user.getUsername()).thenReturn("editor");
+        Content stored = this.createStoredContent(id, mainGroup);
+        Mockito.lenient().when(this.contentManager.loadContent(id, false)).thenReturn(stored);
+        Mockito.lenient().when(this.contentManager.getEntity(id)).thenReturn(this.createStoredContent(id, mainGroup));
+        Content prototype = this.createStoredContent(null, null);
+        Mockito.lenient().when(this.contentManager.getEntityPrototype("BNR")).thenReturn(prototype);
+        Mockito.lenient().when(this.contentManager.getName()).thenReturn(JacmsSystemConstants.CONTENT_MANAGER);
+        this.contentService.setEntityManagers(List.of(this.contentManager));
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(true);
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.anyString(), Mockito.anyBoolean()))
+                .thenReturn(true);
+        return user;
+    }
+
+    private Content createStoredContent(String id, String mainGroup) {
+        Content content = new Content();
+        content.setId(id);
+        content.setTypeCode("BNR");
+        content.setMainGroup(mainGroup);
+        return content;
+    }
+
+    private ContentDto createUpdateRequest(String id, String mainGroup) {
+        ContentDto request = new ContentDto();
+        request.setId(id);
+        request.setTypeCode("BNR");
+        request.setDescription("Updated");
+        request.setMainGroup(mainGroup);
+        return request;
+    }
+
+    private Content captureSavedContent() throws Exception {
+        ArgumentCaptor<Content> captor = ArgumentCaptor.forClass(Content.class);
+        Mockito.verify(this.contentManager).saveContent(captor.capture());
+        return captor.getValue();
+    }
+
 
     @Test
     void getDtoBuilderShouldReturnResourceMetadataOfTheLanguage() {

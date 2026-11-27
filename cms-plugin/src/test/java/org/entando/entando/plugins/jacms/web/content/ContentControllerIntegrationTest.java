@@ -4951,6 +4951,101 @@ class ContentControllerIntegrationTest extends AbstractControllerIntegrationTest
     }
 
     @Test
+    void testUpdateContentMainGroupRequiresAuthorizationOnNewGroup() throws Exception {
+        String contentId = this.createContentCopy("coach");
+        try {
+            String coachEditor = this.mockEditorOn("coach");
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, "customers", null), coachEditor)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errors[0].code", is(ContentController.ERRCODE_UNAUTHORIZED_CONTENT)));
+            mockMvc.perform(put("/plugins/cms/contents")
+                            .content(this.mapper.writeValueAsString(List.of(this.createGroupsPayload(contentId, "customers", null))))
+                            .contentType(MediaType.APPLICATION_JSON_VALUE)
+                            .header("Authorization", "Bearer " + coachEditor))
+                    .andDo(resultPrint())
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errors[0].code", is(ContentController.ERRCODE_UNAUTHORIZED_CONTENT)));
+            Assertions.assertEquals("coach", this.contentManager.loadContent(contentId, false).getMainGroup());
+
+            String coachAndCustomersEditor = this.mockEditorOn("coach", "customers");
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, "customers", null), coachAndCustomersEditor)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.payload.mainGroup", is("customers")))
+                    .andExpect(jsonPath("$.payload.restriction", is("RESTRICTED")));
+            Assertions.assertEquals("customers", this.contentManager.loadContent(contentId, false).getMainGroup());
+        } finally {
+            this.deleteContentCopy(contentId);
+        }
+    }
+
+    @Test
+    void testUpdateContentAddsExtraGroupWithoutAuthorizationOnIt() throws Exception {
+        String contentId = this.createContentCopy("coach");
+        try {
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, null, List.of("customers")),
+                            this.mockEditorOn("coach"))
+                    .andExpect(status().isOk());
+            Assertions.assertTrue(this.contentManager.loadContent(contentId, false).getGroups().contains("customers"));
+        } finally {
+            this.deleteContentCopy(contentId);
+        }
+    }
+
+    @Test
+    void testUpdateContentWithoutMainGroupKeepsRestriction() throws Exception {
+        String contentId = this.createContentCopy(Group.FREE_GROUP_NAME);
+        try {
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, null, null), this.createAccessToken())
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.payload.mainGroup", is(Group.FREE_GROUP_NAME)))
+                    .andExpect(jsonPath("$.payload.restriction", is("OPEN")));
+        } finally {
+            this.deleteContentCopy(contentId);
+        }
+    }
+
+    private String createContentCopy(String mainGroup, String... extraGroups) throws Exception {
+        Content content = this.contentManager.loadContent("ART1", false);
+        content.setId(null);
+        content.setMainGroup(mainGroup);
+        content.getGroups().clear();
+        Arrays.stream(extraGroups).forEach(content::addGroup);
+        return this.contentManager.saveContent(content);
+    }
+
+    private void deleteContentCopy(String contentId) throws Exception {
+        Content content = this.contentManager.loadContent(contentId, false);
+        if (null == content) {
+            return;
+        }
+        if (null != this.contentManager.loadContent(contentId, true)) {
+            this.contentManager.removeOnLineContent(content);
+        }
+        this.contentManager.deleteContent(contentId);
+    }
+
+    private String mockEditorOn(String... groups) {
+        OAuth2TestUtils.UserBuilder builder = new OAuth2TestUtils.UserBuilder("jack_bauer", "0x24");
+        Arrays.stream(groups).forEach(g -> builder.withAuthorization(g, "editor", Permission.CONTENT_EDITOR));
+        return mockOAuthInterceptor(builder.build());
+    }
+
+    private Map<String, Object> createGroupsPayload(String contentId, String mainGroup, List<String> groups) throws Exception {
+        Content content = this.contentManager.loadContent(contentId, false);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("id", contentId);
+        payload.put("typeCode", content.getTypeCode());
+        payload.put("description", "Edited");
+        if (null != mainGroup) {
+            payload.put("mainGroup", mainGroup);
+        }
+        if (null != groups) {
+            payload.put("groups", groups);
+        }
+        return payload;
+    }
+
+    @Test
     void testCloneUnauthorizedContent() throws Exception {
         ResultActions result = null;
         try {

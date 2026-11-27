@@ -725,9 +725,25 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     public ContentDto updateContent(ContentDto request, UserDetails user, BindingResult bindingResult) {
         this.checkContentExists(request.getId());
         this.checkContentAuthorization(user, request.getId(), false, true, bindingResult);
+        String storedMainGroup = this.loadWorkContent(request.getId()).getMainGroup();
+        String mainGroup = (null == request.getMainGroup()) ? storedMainGroup : request.getMainGroup();
+        if (!mainGroup.equals(storedMainGroup) && !this.getAuthorizationManager().isAuthOnGroup(user, mainGroup)) {
+            bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{mainGroup},
+                    "plugins.jacms.content.group.unauthorized");
+            throw new ResourcePermissionsException(bindingResult);
+        }
+        request.setMainGroup(mainGroup);
         request.setLastEditor(user.getUsername());
-        request.setRestriction(ContentRestriction.getRestrictionValue(request.getMainGroup()));
+        request.setRestriction(ContentRestriction.getRestrictionValue(mainGroup));
         return super.updateEntity(JacmsSystemConstants.CONTENT_MANAGER, request, bindingResult);
+    }
+
+    private Content loadWorkContent(String code) {
+        try {
+            return this.getContentManager().loadContent(code, false);
+        } catch (EntException ex) {
+            throw new RestServerError("plugins.jacms.content.contentManager.error.read", ex);
+        }
     }
 
     @Override
