@@ -601,8 +601,7 @@ class ContentServiceTest {
     void shouldDeleteContent() throws Exception {
         UserDetails user = Mockito.mock(UserDetails.class);
         when(this.contentManager.loadContent("ART456", false)).thenReturn(Mockito.mock(Content.class));
-        when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.any(), Mockito.anyString(), Mockito.eq(false))).thenReturn(true);
-        when(this.authorizationManager.getUserGroups(user)).thenReturn(new ArrayList<>());
+        when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.any(Content.class))).thenReturn(true);
         this.contentService.deleteContent("ART456", user);
         Mockito.verify(contentManager, Mockito.times(0)).removeOnLineContent(Mockito.any(Content.class));
         Mockito.verify(contentManager, Mockito.times(1)).deleteContent(Mockito.any(Content.class));
@@ -661,6 +660,48 @@ class ContentServiceTest {
         Mockito.verify(this.authorizationManager, Mockito.never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
     }
 
+    @Test
+    void updateContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+        ContentDto request = this.createUpdateRequest("ART7", null);
+        BindingResult bindingResult = new BeanPropertyBindingResult(request, "content");
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContent(request, user, bindingResult));
+
+        Mockito.verify(this.contentManager, Mockito.never()).saveContent(Mockito.any());
+    }
+
+    @Test
+    void deleteContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+
+        Assertions.assertThrows(ResourcePermissionsException.class, () -> this.contentService.deleteContent("ART7", user));
+
+        Mockito.verify(this.contentManager, Mockito.never()).deleteContent(Mockito.any(Content.class));
+    }
+
+    @Test
+    void unpublishContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+        when(this.contentManager.loadContent("ART7", true)).thenReturn(Mockito.mock(Content.class));
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContentStatus("ART7", "draft", user));
+
+        Mockito.verify(this.contentManager, Mockito.never()).removeOnLineContent(Mockito.any());
+    }
+
+    @Test
+    void publishContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContentStatus("ART7", "published", user));
+
+        Mockito.verify(this.contentManager, Mockito.never()).insertOnLineContent(Mockito.any());
+    }
+
     private UserDetails mockEditorOnStoredContent(String id, String mainGroup) throws Exception {
         UserDetails user = Mockito.mock(UserDetails.class);
         Mockito.lenient().when(user.getUsername()).thenReturn("editor");
@@ -672,6 +713,16 @@ class ContentServiceTest {
         Mockito.lenient().when(this.contentManager.getName()).thenReturn(JacmsSystemConstants.CONTENT_MANAGER);
         this.contentService.setEntityManagers(List.of(this.contentManager));
         Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(true);
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.anyString(), Mockito.anyBoolean()))
+                .thenReturn(true);
+        return user;
+    }
+
+    private UserDetails mockReadOnlyUserOnStoredContent(String id) throws Exception {
+        UserDetails user = Mockito.mock(UserDetails.class);
+        Content stored = this.createStoredContent(id, "customers");
+        when(this.contentManager.loadContent(id, false)).thenReturn(stored);
+        when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(false);
         Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.anyString(), Mockito.anyBoolean()))
                 .thenReturn(true);
         return user;

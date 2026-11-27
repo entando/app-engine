@@ -807,7 +807,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
                 this.getContentManager().removeOnLineContent(content);
                 newContent = this.getContentManager().loadContent(code, false);
             } else if (status.equals(STATUS_ONLINE)) {
-                this.checkContentAuthorization(user, code, false, false, bindingResult);
+                this.checkContentAuthorization(user, code, false, true, bindingResult);
                 this.getContentManager().insertOnLineContent(content);
                 newContent = this.getContentManager().loadContent(code, true);
             }
@@ -1033,13 +1033,20 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
             if (publicVersion && null == pcai) {
                 throw new ResourceNotFoundException(ERRCODE_CONTENT_NOT_FOUND, ComponentUsageEntity.TYPE_CONTENT, contentId);
             }
-            List<String> userGroupCodes = new ArrayList<>();
-            List<Group> groups = (null != userDetails) ? this.getAuthorizationManager().getUserGroups(userDetails)
-                    : new ArrayList<>();
-            userGroupCodes.addAll(groups.stream().map(Group::getName).collect(Collectors.toList()));
-            userGroupCodes.add(Group.FREE_GROUP_NAME);
-            if (!(publicVersion && !edit && null != pcai && pcai.isUserAllowed(userGroupCodes))
-                    && !this.getContentAuthorizationHelper().isAuthToEdit(userDetails, contentId, publicVersion)) {
+            boolean allowed;
+            if (edit) {
+                allowed = this.getContentAuthorizationHelper()
+                        .isAuthToEdit(userDetails, this.getContentManager().loadContent(contentId, false));
+            } else {
+                List<String> userGroupCodes = new ArrayList<>();
+                List<Group> groups = (null != userDetails) ? this.getAuthorizationManager().getUserGroups(userDetails)
+                        : new ArrayList<>();
+                userGroupCodes.addAll(groups.stream().map(Group::getName).collect(Collectors.toList()));
+                userGroupCodes.add(Group.FREE_GROUP_NAME);
+                allowed = (publicVersion && null != pcai && pcai.isUserAllowed(userGroupCodes))
+                        || this.getContentAuthorizationHelper().isAuthToEdit(userDetails, contentId, publicVersion);
+            }
+            if (!allowed) {
                 BindingResult bindingResult
                         = (null == mainBindingResult) ? new BeanPropertyBindingResult(contentId, ComponentUsageEntity.TYPE_CONTENT)
                                 : mainBindingResult;

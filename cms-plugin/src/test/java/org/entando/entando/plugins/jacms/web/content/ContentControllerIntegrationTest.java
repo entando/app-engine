@@ -4979,6 +4979,46 @@ class ContentControllerIntegrationTest extends AbstractControllerIntegrationTest
     }
 
     @Test
+    void testEditOfContentOwnedByAnotherGroupIsForbidden() throws Exception {
+        String contentId = this.createContentCopy("customers", "coach");
+        try {
+            this.contentManager.insertOnLineContent(this.contentManager.loadContent(contentId, false));
+            String coachEditor = this.mockEditorOn("coach");
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, null, null), coachEditor)
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(delete("/plugins/cms/contents/{code}", contentId)
+                            .header("Authorization", "Bearer " + coachEditor))
+                    .andDo(resultPrint())
+                    .andExpect(status().isForbidden());
+            this.performPutContentStatus(contentId, IContentService.STATUS_DRAFT, coachEditor)
+                    .andExpect(status().isForbidden());
+            Assertions.assertNotNull(this.contentManager.loadContent(contentId, true));
+
+            this.contentManager.removeOnLineContent(this.contentManager.loadContent(contentId, false));
+            this.performPutContentStatus(contentId, IContentService.STATUS_ONLINE, coachEditor)
+                    .andExpect(status().isForbidden());
+            Assertions.assertNull(this.contentManager.loadContent(contentId, true));
+            Content stored = this.contentManager.loadContent(contentId, false);
+            Assertions.assertEquals("customers", stored.getMainGroup());
+            Assertions.assertNotEquals("Edited", stored.getDescription());
+        } finally {
+            this.deleteContentCopy(contentId);
+        }
+    }
+
+    @Test
+    void testUpdateFreeContentRequiresAuthorizationOnFree() throws Exception {
+        String contentId = this.createContentCopy(Group.FREE_GROUP_NAME);
+        try {
+            this.performPutContent(contentId, this.createGroupsPayload(contentId, null, null), this.mockEditorOn("coach"))
+                    .andExpect(status().isForbidden());
+            Assertions.assertNotEquals("Edited", this.contentManager.loadContent(contentId, false).getDescription());
+        } finally {
+            this.deleteContentCopy(contentId);
+        }
+    }
+
+    @Test
     void testUpdateContentAddsExtraGroupWithoutAuthorizationOnIt() throws Exception {
         String contentId = this.createContentCopy("coach");
         try {
@@ -5043,6 +5083,14 @@ class ContentControllerIntegrationTest extends AbstractControllerIntegrationTest
             payload.put("groups", groups);
         }
         return payload;
+    }
+
+    private ResultActions performPutContentStatus(String contentId, String status, String accessToken) throws Exception {
+        return mockMvc.perform(put("/plugins/cms/contents/{code}/status", contentId)
+                        .content(this.mapper.writeValueAsString(Map.of("status", status)))
+                        .contentType(MediaType.APPLICATION_JSON_VALUE)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andDo(resultPrint());
     }
 
     @Test
