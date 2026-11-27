@@ -747,28 +747,36 @@ class ContentServiceTest {
     }
 
     @Test
-    void scanResourceElementShouldAcceptListElementResourceInItsListLanguage() {
-        ImageAttribute nestedType = this.createImageAttribute();
-        nestedType.setHandler(new ResourceAttributeHandler());
-        ListAttribute list = new ListAttribute();
-        list.setName("images");
-        list.setType("List");
-        list.setDefaultLangCode("en");
-        list.setNestedAttributeType(nestedType);
+    void scanEntityShouldAcceptListElementResourceInDefaultLanguage() {
+        ListAttribute list = this.createImageList();
         ImageAttribute element = (ImageAttribute) list.addAttribute("it");
-        element.setResource(this.createPlaceholder("44"), "it");
-        element.setText("Image IT", "it");
-        Content content = new Content();
-        content.setTypeCode("BNR");
-        content.setMainGroup(Group.FREE_GROUP_NAME);
-        content.addAttribute(list);
+        element.setResource(this.createPlaceholder("44"), "en");
+        element.setText("Image in the IT list", "en");
+        Content content = this.createContentWithList(list);
         this.mockImageAsset("44", "Photo description");
         BindingResult bindingResult = new BeanPropertyBindingResult(content, "content");
 
-        this.contentService.scanResourceElement(content, bindingResult, list);
+        this.contentService.scanEntity(content, bindingResult);
 
         Assertions.assertEquals("en", element.getDefaultLangCode());
-        Assertions.assertFalse(bindingResult.hasErrors());
+        Assertions.assertFalse(bindingResult.hasErrors(), bindingResult.toString());
+    }
+
+    @Test
+    void scanEntityShouldRejectListElementResourceOnlyInItsListLanguage() {
+        ListAttribute list = this.createImageList();
+        ImageAttribute element = (ImageAttribute) list.addAttribute("it");
+        element.setResource(this.createPlaceholder("44"), "it");
+        element.setText("Image IT", "it");
+        Content content = this.createContentWithList(list);
+        this.mockImageAsset("44", "Photo description");
+        BindingResult bindingResult = new BeanPropertyBindingResult(content, "content");
+
+        this.contentService.scanEntity(content, bindingResult);
+
+        Assertions.assertEquals(1, bindingResult.getErrorCount(), bindingResult.toString());
+        Assertions.assertEquals("List attribute 'image' - Lang 'Italiano' - Index '1' Invalid: null",
+                bindingResult.getAllErrors().get(0).getDefaultMessage());
     }
 
     @Test
@@ -813,6 +821,35 @@ class ContentServiceTest {
         imageAttribute.setType("Image");
         imageAttribute.setDefaultLangCode("en");
         return imageAttribute;
+    }
+
+    private ListAttribute createImageList() {
+        ImageAttribute nestedType = this.createImageAttribute();
+        nestedType.setHandler(new ResourceAttributeHandler());
+        ListAttribute list = new ListAttribute();
+        list.setName("images");
+        list.setType("List");
+        list.setDefaultLangCode("en");
+        list.setNestedAttributeType(nestedType);
+        return list;
+    }
+
+    private Content createContentWithList(ListAttribute list) {
+        Lang en = new Lang();
+        en.setCode("en");
+        en.setDescr("English");
+        en.setDefault(true);
+        Lang it = new Lang();
+        it.setCode("it");
+        it.setDescr("Italiano");
+        Mockito.lenient().when(this.langManager.getLangs()).thenReturn(List.of(en, it));
+        Mockito.lenient().when(this.langManager.getDefaultLang()).thenReturn(en);
+        list.setLangManager(this.langManager);
+        Content content = new Content();
+        content.setTypeCode("BNR");
+        content.setMainGroup(Group.FREE_GROUP_NAME);
+        content.addAttribute(list);
+        return content;
     }
 
     private Content createContentWithAttribute(ImageAttribute attribute) {
