@@ -14,6 +14,8 @@
 package org.entando.entando.plugins.jacms.aps.system.services.content;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -620,7 +622,7 @@ class ContentServiceTest {
         ObjectError error = ex.getBindingResult().getAllErrors().get(0);
         Assertions.assertEquals(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, error.getCode());
         Assertions.assertArrayEquals(new Object[]{"customers"}, error.getArguments());
-        Mockito.verify(this.contentManager, Mockito.never()).saveContent(Mockito.any());
+        verify(this.contentManager, never()).saveContent(Mockito.any());
     }
 
     @Test
@@ -644,7 +646,7 @@ class ContentServiceTest {
         this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
 
         Assertions.assertEquals("coach", this.captureSavedContent().getMainGroup());
-        Mockito.verify(this.authorizationManager, Mockito.never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+        verify(this.authorizationManager, never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -657,7 +659,7 @@ class ContentServiceTest {
         Content saved = this.captureSavedContent();
         Assertions.assertEquals(Group.FREE_GROUP_NAME, saved.getMainGroup());
         Assertions.assertEquals(ContentRestriction.OPEN_VALUE, saved.getRestriction());
-        Mockito.verify(this.authorizationManager, Mockito.never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+        verify(this.authorizationManager, never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -669,7 +671,7 @@ class ContentServiceTest {
         Assertions.assertThrows(ResourcePermissionsException.class,
                 () -> this.contentService.updateContent(request, user, bindingResult));
 
-        Mockito.verify(this.contentManager, Mockito.never()).saveContent(Mockito.any());
+        verify(this.contentManager, never()).saveContent(Mockito.any());
     }
 
     @Test
@@ -678,18 +680,19 @@ class ContentServiceTest {
 
         Assertions.assertThrows(ResourcePermissionsException.class, () -> this.contentService.deleteContent("ART7", user));
 
-        Mockito.verify(this.contentManager, Mockito.never()).deleteContent(Mockito.any(Content.class));
+        verify(this.contentManager, never()).deleteContent(Mockito.any(Content.class));
     }
 
     @Test
     void unpublishContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
         UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
-        when(this.contentManager.loadContent("ART7", true)).thenReturn(Mockito.mock(Content.class));
+        Content online = mock(Content.class);
+        when(this.contentManager.loadContent("ART7", true)).thenReturn(online);
 
         Assertions.assertThrows(ResourcePermissionsException.class,
                 () -> this.contentService.updateContentStatus("ART7", "draft", user));
 
-        Mockito.verify(this.contentManager, Mockito.never()).removeOnLineContent(Mockito.any());
+        verify(this.contentManager, never()).removeOnLineContent(Mockito.any());
     }
 
     @Test
@@ -699,11 +702,11 @@ class ContentServiceTest {
         Assertions.assertThrows(ResourcePermissionsException.class,
                 () -> this.contentService.updateContentStatus("ART7", "published", user));
 
-        Mockito.verify(this.contentManager, Mockito.never()).insertOnLineContent(Mockito.any());
+        verify(this.contentManager, never()).insertOnLineContent(Mockito.any());
     }
 
     private UserDetails mockEditorOnStoredContent(String id, String mainGroup) throws Exception {
-        UserDetails user = Mockito.mock(UserDetails.class);
+        UserDetails user = mock(UserDetails.class);
         Mockito.lenient().when(user.getUsername()).thenReturn("editor");
         Content stored = this.createStoredContent(id, mainGroup);
         Mockito.lenient().when(this.contentManager.loadContent(id, false)).thenReturn(stored);
@@ -719,7 +722,7 @@ class ContentServiceTest {
     }
 
     private UserDetails mockReadOnlyUserOnStoredContent(String id) throws Exception {
-        UserDetails user = Mockito.mock(UserDetails.class);
+        UserDetails user = mock(UserDetails.class);
         Content stored = this.createStoredContent(id, "customers");
         when(this.contentManager.loadContent(id, false)).thenReturn(stored);
         when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(false);
@@ -747,7 +750,7 @@ class ContentServiceTest {
 
     private Content captureSavedContent() throws Exception {
         ArgumentCaptor<Content> captor = ArgumentCaptor.forClass(Content.class);
-        Mockito.verify(this.contentManager).saveContent(captor.capture());
+        verify(this.contentManager).saveContent(captor.capture());
         return captor.getValue();
     }
 

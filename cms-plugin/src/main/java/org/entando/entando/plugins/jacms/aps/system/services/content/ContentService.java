@@ -117,6 +117,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     private final EntLogger logger = EntLogFactory.getSanitizedLogger(getClass());
 
     private static final Set<String> CHECKED_RESOURCE_TYPES = Set.of("Image", "Attach");
+    private static final String MSG_GROUP_UNAUTHORIZED = "plugins.jacms.content.group.unauthorized";
 
     private ICategoryManager categoryManager;
     private IContentManager contentManager;
@@ -712,7 +713,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     public ContentDto addContent(ContentDto request, UserDetails user, BindingResult bindingResult) {
         if (!this.getAuthorizationManager().isAuthOnGroup(user, request.getMainGroup())) {
             bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{request.getMainGroup()},
-                    "plugins.jacms.content.group.unauthorized");
+                    MSG_GROUP_UNAUTHORIZED);
             throw new ResourcePermissionsException(bindingResult);
         }
         request.setFirstEditor(user.getUsername());
@@ -729,7 +730,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
         String mainGroup = (null == request.getMainGroup()) ? storedMainGroup : request.getMainGroup();
         if (!mainGroup.equals(storedMainGroup) && !this.getAuthorizationManager().isAuthOnGroup(user, mainGroup)) {
             bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{mainGroup},
-                    "plugins.jacms.content.group.unauthorized");
+                    MSG_GROUP_UNAUTHORIZED);
             throw new ResourcePermissionsException(bindingResult);
         }
         request.setMainGroup(mainGroup);
@@ -848,7 +849,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
             Content content = this.contentManager.loadContent(code, online);
             if (!this.getAuthorizationManager().isAuthOnGroup(user, content.getMainGroup())) {
                 bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{content.getMainGroup()},
-                        "plugins.jacms.content.group.unauthorized");
+                        MSG_GROUP_UNAUTHORIZED);
                 throw new ResourcePermissionsException(bindingResult);
             }
             content.setId(null);
