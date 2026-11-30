@@ -53,7 +53,7 @@ class RedisCacheConfigTest {
     }
 
     @Test
-    void testSingleNodeRedisClient(@ServicePort(REDIS_SERVICE) int redisPort) throws Exception {
+    void testSingleNodeRedisClient(@ServicePort(REDIS_SERVICE) int redisPort) {
         SingleNodeConfig config = new SingleNodeConfig();
         ReflectionTestUtils.setField(config, "redisAddress", "redis://localhost:" + redisPort);
         DefaultClientResources resources = DefaultClientResources.builder().build();
@@ -67,7 +67,7 @@ class RedisCacheConfigTest {
     }
 
     @Test
-    void testSingleNodeRedisClientUnreachable() throws Exception {
+    void testSingleNodeRedisClientUnreachable() {
         SingleNodeConfig config = new SingleNodeConfig();
         ReflectionTestUtils.setField(config, "redisAddress", "redis://localhost:1");
         DefaultClientResources resources = DefaultClientResources.builder().build();
@@ -107,7 +107,7 @@ class RedisCacheConfigTest {
     }
 
     @Test
-    void testSentinelConfigUnknownMaster(@ServicePort(REDIS_SENTINEL_SERVICE) int redisSentinelPort) throws Exception {
+    void testSentinelConfigUnknownMaster(@ServicePort(REDIS_SENTINEL_SERVICE) int redisSentinelPort) {
         SentinelConfig config = new SentinelConfig();
         ReflectionTestUtils.setField(config, "redisAddresses",
                 String.join(",", Collections.nCopies(3, "localhost:" + redisSentinelPort)));

@@ -417,8 +417,9 @@ class KeycloakSecurityConfigTest {
             });
             return authorizedUrl;
         });
-        Mockito.lenient().when(registry.anyRequest()).thenReturn(
-                mock(AuthorizeHttpRequestsConfigurer.AuthorizedUrl.class, Mockito.RETURNS_DEEP_STUBS));
+        AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizedUrl anyRequest =
+                mock(AuthorizeHttpRequestsConfigurer.AuthorizedUrl.class, Mockito.RETURNS_DEEP_STUBS);
+        Mockito.lenient().when(registry.anyRequest()).thenReturn(anyRequest);
 
         customizer.getValue().customize(registry);
         return rules;

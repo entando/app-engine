@@ -2,6 +2,8 @@ package org.entando.entando.plugins.jpredis.aps.system.redis;
 
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.lettuce.core.RedisClient;
@@ -16,7 +18,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,7 +55,7 @@ class RedisReadinessCheckTest {
         Assertions.assertTrue(check.isReady());
         Assertions.assertTrue(check.isReady());
 
-        Mockito.verify(client, Mockito.times(1)).connect();
+        verify(client, times(1)).connect();
     }
 
     @Test
@@ -75,7 +76,7 @@ class RedisReadinessCheckTest {
         Assertions.assertFalse(check.isReady());
         Assertions.assertTrue(check.isReady());
 
-        Mockito.verify(client, Mockito.times(2)).connect();
+        verify(client, times(2)).connect();
     }
 
     @Test
@@ -86,9 +87,9 @@ class RedisReadinessCheckTest {
 
         check.close();
 
-        Mockito.verify(connection).close();
+        verify(connection).close();
         Assertions.assertFalse(check.isReady());
-        Mockito.verify(client, Mockito.times(1)).connect();
+        verify(client, times(1)).connect();
     }
 
     private void stubPing() {

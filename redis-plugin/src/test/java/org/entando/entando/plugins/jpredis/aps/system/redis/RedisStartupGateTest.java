@@ -1,5 +1,8 @@
 package org.entando.entando.plugins.jpredis.aps.system.redis;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.lettuce.core.RedisClient;
@@ -16,7 +19,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,9 +54,9 @@ class RedisStartupGateTest {
         Assertions.assertSame(client, gate.await(client, REDIS_URI, 0));
 
         Assertions.assertTrue(sleeps.isEmpty());
-        Mockito.verify(commands).ping();
-        Mockito.verify(connection).close();
-        Mockito.verify(client, Mockito.never()).shutdown();
+        verify(commands).ping();
+        verify(connection).close();
+        verify(client, never()).shutdown();
     }
 
     @Test
@@ -69,7 +71,7 @@ class RedisStartupGateTest {
         Assertions.assertSame(client, gate.await(client, REDIS_URI, 60));
 
         Assertions.assertEquals(List.of(1000L, 2000L, 4000L), sleeps);
-        Mockito.verify(client, Mockito.never()).shutdown();
+        verify(client, never()).shutdown();
     }
 
     @Test
@@ -81,7 +83,7 @@ class RedisStartupGateTest {
         Assertions.assertSame(client, gate.await(client, REDIS_URI, 60));
 
         Assertions.assertEquals(List.of(1000L), sleeps);
-        Mockito.verify(connection, Mockito.times(2)).close();
+        verify(connection, times(2)).close();
     }
 
     @Test
@@ -96,7 +98,7 @@ class RedisStartupGateTest {
         Assertions.assertEquals("Redis not reachable at 'redis-host:6379' after 30 s (REDIS_STARTUP_WAIT_SEC)",
                 e.getMessage());
         Assertions.assertSame(cause, e.getCause());
-        Mockito.verify(client).shutdown();
+        verify(client).shutdown();
     }
 
     @Test
@@ -106,8 +108,8 @@ class RedisStartupGateTest {
         Assertions.assertThrows(IllegalStateException.class, () -> gate.await(client, REDIS_URI, 0));
 
         Assertions.assertTrue(sleeps.isEmpty());
-        Mockito.verify(client, Mockito.times(1)).connect();
-        Mockito.verify(client).shutdown();
+        verify(client, times(1)).connect();
+        verify(client).shutdown();
     }
 
     @Test
@@ -120,7 +122,7 @@ class RedisStartupGateTest {
         try {
             Assertions.assertThrows(IllegalStateException.class, () -> interruptedGate.await(client, REDIS_URI, 60));
             Assertions.assertTrue(Thread.currentThread().isInterrupted());
-            Mockito.verify(client).shutdown();
+            verify(client).shutdown();
         } finally {
             Thread.interrupted();
         }

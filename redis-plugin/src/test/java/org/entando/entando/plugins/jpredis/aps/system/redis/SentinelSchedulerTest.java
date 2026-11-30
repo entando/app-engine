@@ -91,7 +91,7 @@ class SentinelSchedulerTest {
     }
 
     @Test
-    void unreachableSentinelShouldNotFailConstruction() throws Exception {
+    void unreachableSentinelShouldNotFailConstruction() {
         StatefulRedisSentinelConnection connection = lettuceClient.connectSentinel();
         doThrow(new RedisConnectionException("injected")).doReturn(connection)
                 .when(lettuceClient).connectSentinel();
