@@ -117,6 +117,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     private final EntLogger logger = EntLogFactory.getSanitizedLogger(getClass());
 
     private static final Set<String> CHECKED_RESOURCE_TYPES = Set.of("Image", "Attach");
+    private static final String MSG_GROUP_UNAUTHORIZED = "plugins.jacms.content.group.unauthorized";
 
     private ICategoryManager categoryManager;
     private IContentManager contentManager;
@@ -712,7 +713,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     public ContentDto addContent(ContentDto request, UserDetails user, BindingResult bindingResult) {
         if (!this.getAuthorizationManager().isAuthOnGroup(user, request.getMainGroup())) {
             bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{request.getMainGroup()},
-                    "plugins.jacms.content.group.unauthorized");
+                    MSG_GROUP_UNAUTHORIZED);
             throw new ResourcePermissionsException(bindingResult);
         }
         request.setFirstEditor(user.getUsername());
@@ -725,9 +726,25 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
     public ContentDto updateContent(ContentDto request, UserDetails user, BindingResult bindingResult) {
         this.checkContentExists(request.getId());
         this.checkContentAuthorization(user, request.getId(), false, true, bindingResult);
+        String storedMainGroup = this.loadWorkContent(request.getId()).getMainGroup();
+        String mainGroup = (null == request.getMainGroup()) ? storedMainGroup : request.getMainGroup();
+        if (!mainGroup.equals(storedMainGroup) && !this.getAuthorizationManager().isAuthOnGroup(user, mainGroup)) {
+            bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{mainGroup},
+                    MSG_GROUP_UNAUTHORIZED);
+            throw new ResourcePermissionsException(bindingResult);
+        }
+        request.setMainGroup(mainGroup);
         request.setLastEditor(user.getUsername());
-        request.setRestriction(ContentRestriction.getRestrictionValue(request.getMainGroup()));
+        request.setRestriction(ContentRestriction.getRestrictionValue(mainGroup));
         return super.updateEntity(JacmsSystemConstants.CONTENT_MANAGER, request, bindingResult);
+    }
+
+    private Content loadWorkContent(String code) {
+        try {
+            return this.getContentManager().loadContent(code, false);
+        } catch (EntException ex) {
+            throw new RestServerError("plugins.jacms.content.contentManager.error.read", ex);
+        }
     }
 
     @Override
@@ -791,7 +808,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
                 this.getContentManager().removeOnLineContent(content);
                 newContent = this.getContentManager().loadContent(code, false);
             } else if (status.equals(STATUS_ONLINE)) {
-                this.checkContentAuthorization(user, code, false, false, bindingResult);
+                this.checkContentAuthorization(user, code, false, true, bindingResult);
                 this.getContentManager().insertOnLineContent(content);
                 newContent = this.getContentManager().loadContent(code, true);
             }
@@ -832,7 +849,7 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
             Content content = this.contentManager.loadContent(code, online);
             if (!this.getAuthorizationManager().isAuthOnGroup(user, content.getMainGroup())) {
                 bindingResult.reject(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, new String[]{content.getMainGroup()},
-                        "plugins.jacms.content.group.unauthorized");
+                        MSG_GROUP_UNAUTHORIZED);
                 throw new ResourcePermissionsException(bindingResult);
             }
             content.setId(null);
@@ -1017,13 +1034,20 @@ public class ContentService extends AbstractEntityService<Content, ContentDto>
             if (publicVersion && null == pcai) {
                 throw new ResourceNotFoundException(ERRCODE_CONTENT_NOT_FOUND, ComponentUsageEntity.TYPE_CONTENT, contentId);
             }
-            List<String> userGroupCodes = new ArrayList<>();
-            List<Group> groups = (null != userDetails) ? this.getAuthorizationManager().getUserGroups(userDetails)
-                    : new ArrayList<>();
-            userGroupCodes.addAll(groups.stream().map(Group::getName).collect(Collectors.toList()));
-            userGroupCodes.add(Group.FREE_GROUP_NAME);
-            if (!(publicVersion && !edit && null != pcai && pcai.isUserAllowed(userGroupCodes))
-                    && !this.getContentAuthorizationHelper().isAuthToEdit(userDetails, contentId, publicVersion)) {
+            boolean allowed;
+            if (edit) {
+                allowed = this.getContentAuthorizationHelper()
+                        .isAuthToEdit(userDetails, this.getContentManager().loadContent(contentId, false));
+            } else {
+                List<String> userGroupCodes = new ArrayList<>();
+                List<Group> groups = (null != userDetails) ? this.getAuthorizationManager().getUserGroups(userDetails)
+                        : new ArrayList<>();
+                userGroupCodes.addAll(groups.stream().map(Group::getName).collect(Collectors.toList()));
+                userGroupCodes.add(Group.FREE_GROUP_NAME);
+                allowed = (publicVersion && null != pcai && pcai.isUserAllowed(userGroupCodes))
+                        || this.getContentAuthorizationHelper().isAuthToEdit(userDetails, contentId, publicVersion);
+            }
+            if (!allowed) {
                 BindingResult bindingResult
                         = (null == mainBindingResult) ? new BeanPropertyBindingResult(contentId, ComponentUsageEntity.TYPE_CONTENT)
                                 : mainBindingResult;

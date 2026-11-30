@@ -14,6 +14,8 @@
 package org.entando.entando.plugins.jacms.aps.system.services.content;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,6 +32,7 @@ import com.agiletec.aps.system.services.lang.ILangManager;
 import com.agiletec.aps.system.services.lang.Lang;
 import com.agiletec.aps.system.services.page.PageUtilizer;
 import com.agiletec.aps.system.services.user.UserDetails;
+import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
 import com.agiletec.plugins.jacms.aps.system.services.content.ContentManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.ContentUtilizer;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.IContentAuthorizationHelper;
@@ -40,6 +43,7 @@ import com.agiletec.plugins.jacms.aps.system.services.content.model.ContentRecor
 import com.agiletec.plugins.jacms.aps.system.services.content.model.attribute.ImageAttribute;
 import com.agiletec.plugins.jacms.aps.system.services.content.parse.attribute.ResourceAttributeHandler;
 import com.agiletec.plugins.jacms.aps.system.services.contentmodel.ContentModel;
+import com.agiletec.plugins.jacms.aps.system.services.contentmodel.ContentRestriction;
 import com.agiletec.plugins.jacms.aps.system.services.contentmodel.IContentModelManager;
 import com.agiletec.plugins.jacms.aps.system.services.dispenser.ContentRenderizationInfo;
 import com.agiletec.plugins.jacms.aps.system.services.dispenser.IContentDispenser;
@@ -61,9 +65,11 @@ import org.entando.entando.aps.system.exception.RestServerError;
 import org.entando.entando.aps.system.services.component.IComponentDto;
 import org.entando.entando.ent.exception.EntException;
 import org.entando.entando.plugins.jacms.aps.system.services.resource.ResourcesService;
+import org.entando.entando.plugins.jacms.web.content.ContentController;
 import org.entando.entando.plugins.jacms.web.content.validator.RestContentListRequest;
 import org.entando.entando.plugins.jacms.web.resource.model.FileAssetDto;
 import org.entando.entando.plugins.jacms.web.resource.model.ImageAssetDto;
+import org.entando.entando.web.common.exceptions.ResourcePermissionsException;
 import org.entando.entando.web.common.exceptions.ValidationGenericException;
 import org.entando.entando.web.common.model.Filter;
 import org.entando.entando.web.common.model.PagedMetadata;
@@ -74,6 +80,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalMatchers;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -83,6 +90,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.lang.Nullable;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.ObjectError;
 
 /**
  * @author E.Santoboni
@@ -595,13 +603,157 @@ class ContentServiceTest {
     void shouldDeleteContent() throws Exception {
         UserDetails user = Mockito.mock(UserDetails.class);
         when(this.contentManager.loadContent("ART456", false)).thenReturn(Mockito.mock(Content.class));
-        when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.any(), Mockito.anyString(), Mockito.eq(false))).thenReturn(true);
-        when(this.authorizationManager.getUserGroups(user)).thenReturn(new ArrayList<>());
+        when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.any(Content.class))).thenReturn(true);
         this.contentService.deleteContent("ART456", user);
         Mockito.verify(contentManager, Mockito.times(0)).removeOnLineContent(Mockito.any(Content.class));
         Mockito.verify(contentManager, Mockito.times(1)).deleteContent(Mockito.any(Content.class));
     }
-    
+
+    @Test
+    void updateContentShouldRejectOwnerGroupTheUserIsNotAuthorizedOn() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        when(this.authorizationManager.isAuthOnGroup(user, "customers")).thenReturn(false);
+        ContentDto request = this.createUpdateRequest("ART7", "customers");
+        BindingResult bindingResult = new BeanPropertyBindingResult(request, "content");
+
+        ResourcePermissionsException ex = Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContent(request, user, bindingResult));
+
+        ObjectError error = ex.getBindingResult().getAllErrors().get(0);
+        Assertions.assertEquals(ContentController.ERRCODE_UNAUTHORIZED_CONTENT, error.getCode());
+        Assertions.assertArrayEquals(new Object[]{"customers"}, error.getArguments());
+        verify(this.contentManager, never()).saveContent(Mockito.any());
+    }
+
+    @Test
+    void updateContentShouldSaveOwnerGroupTheUserIsAuthorizedOn() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        when(this.authorizationManager.isAuthOnGroup(user, "customers")).thenReturn(true);
+        ContentDto request = this.createUpdateRequest("ART7", "customers");
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Content saved = this.captureSavedContent();
+        Assertions.assertEquals("customers", saved.getMainGroup());
+        Assertions.assertEquals(ContentRestriction.RESTRICTED_VALUE, saved.getRestriction());
+    }
+
+    @Test
+    void updateContentShouldNotCheckUnchangedOwnerGroup() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", "coach");
+        ContentDto request = this.createUpdateRequest("ART7", "coach");
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Assertions.assertEquals("coach", this.captureSavedContent().getMainGroup());
+        verify(this.authorizationManager, never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+    }
+
+    @Test
+    void updateContentWithoutOwnerGroupShouldKeepStoredGroupAndRestriction() throws Exception {
+        UserDetails user = this.mockEditorOnStoredContent("ART7", Group.FREE_GROUP_NAME);
+        ContentDto request = this.createUpdateRequest("ART7", null);
+
+        this.contentService.updateContent(request, user, new BeanPropertyBindingResult(request, "content"));
+
+        Content saved = this.captureSavedContent();
+        Assertions.assertEquals(Group.FREE_GROUP_NAME, saved.getMainGroup());
+        Assertions.assertEquals(ContentRestriction.OPEN_VALUE, saved.getRestriction());
+        verify(this.authorizationManager, never()).isAuthOnGroup(Mockito.any(), Mockito.anyString());
+    }
+
+    @Test
+    void updateContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+        ContentDto request = this.createUpdateRequest("ART7", null);
+        BindingResult bindingResult = new BeanPropertyBindingResult(request, "content");
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContent(request, user, bindingResult));
+
+        verify(this.contentManager, never()).saveContent(Mockito.any());
+    }
+
+    @Test
+    void deleteContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+
+        Assertions.assertThrows(ResourcePermissionsException.class, () -> this.contentService.deleteContent("ART7", user));
+
+        verify(this.contentManager, never()).deleteContent(Mockito.any(Content.class));
+    }
+
+    @Test
+    void unpublishContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+        Content online = mock(Content.class);
+        when(this.contentManager.loadContent("ART7", true)).thenReturn(online);
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContentStatus("ART7", "draft", user));
+
+        verify(this.contentManager, never()).removeOnLineContent(Mockito.any());
+    }
+
+    @Test
+    void publishContentShouldRequireEditAuthorizationOnOwnerGroup() throws Exception {
+        UserDetails user = this.mockReadOnlyUserOnStoredContent("ART7");
+
+        Assertions.assertThrows(ResourcePermissionsException.class,
+                () -> this.contentService.updateContentStatus("ART7", "published", user));
+
+        verify(this.contentManager, never()).insertOnLineContent(Mockito.any());
+    }
+
+    private UserDetails mockEditorOnStoredContent(String id, String mainGroup) throws Exception {
+        UserDetails user = mock(UserDetails.class);
+        Mockito.lenient().when(user.getUsername()).thenReturn("editor");
+        Content stored = this.createStoredContent(id, mainGroup);
+        Mockito.lenient().when(this.contentManager.loadContent(id, false)).thenReturn(stored);
+        Mockito.lenient().when(this.contentManager.getEntity(id)).thenReturn(this.createStoredContent(id, mainGroup));
+        Content prototype = this.createStoredContent(null, null);
+        Mockito.lenient().when(this.contentManager.getEntityPrototype("BNR")).thenReturn(prototype);
+        Mockito.lenient().when(this.contentManager.getName()).thenReturn(JacmsSystemConstants.CONTENT_MANAGER);
+        this.contentService.setEntityManagers(List.of(this.contentManager));
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(true);
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.anyString(), Mockito.anyBoolean()))
+                .thenReturn(true);
+        return user;
+    }
+
+    private UserDetails mockReadOnlyUserOnStoredContent(String id) throws Exception {
+        UserDetails user = mock(UserDetails.class);
+        Content stored = this.createStoredContent(id, "customers");
+        when(this.contentManager.loadContent(id, false)).thenReturn(stored);
+        when(this.contentAuthorizationHelper.isAuthToEdit(user, stored)).thenReturn(false);
+        Mockito.lenient().when(this.contentAuthorizationHelper.isAuthToEdit(Mockito.eq(user), Mockito.anyString(), Mockito.anyBoolean()))
+                .thenReturn(true);
+        return user;
+    }
+
+    private Content createStoredContent(String id, String mainGroup) {
+        Content content = new Content();
+        content.setId(id);
+        content.setTypeCode("BNR");
+        content.setMainGroup(mainGroup);
+        return content;
+    }
+
+    private ContentDto createUpdateRequest(String id, String mainGroup) {
+        ContentDto request = new ContentDto();
+        request.setId(id);
+        request.setTypeCode("BNR");
+        request.setDescription("Updated");
+        request.setMainGroup(mainGroup);
+        return request;
+    }
+
+    private Content captureSavedContent() throws Exception {
+        ArgumentCaptor<Content> captor = ArgumentCaptor.forClass(Content.class);
+        verify(this.contentManager).saveContent(captor.capture());
+        return captor.getValue();
+    }
+
 
     @Test
     void getDtoBuilderShouldReturnResourceMetadataOfTheLanguage() {
@@ -747,28 +899,36 @@ class ContentServiceTest {
     }
 
     @Test
-    void scanResourceElementShouldAcceptListElementResourceInItsListLanguage() {
-        ImageAttribute nestedType = this.createImageAttribute();
-        nestedType.setHandler(new ResourceAttributeHandler());
-        ListAttribute list = new ListAttribute();
-        list.setName("images");
-        list.setType("List");
-        list.setDefaultLangCode("en");
-        list.setNestedAttributeType(nestedType);
+    void scanEntityShouldAcceptListElementResourceInDefaultLanguage() {
+        ListAttribute list = this.createImageList();
         ImageAttribute element = (ImageAttribute) list.addAttribute("it");
-        element.setResource(this.createPlaceholder("44"), "it");
-        element.setText("Image IT", "it");
-        Content content = new Content();
-        content.setTypeCode("BNR");
-        content.setMainGroup(Group.FREE_GROUP_NAME);
-        content.addAttribute(list);
+        element.setResource(this.createPlaceholder("44"), "en");
+        element.setText("Image in the IT list", "en");
+        Content content = this.createContentWithList(list);
         this.mockImageAsset("44", "Photo description");
         BindingResult bindingResult = new BeanPropertyBindingResult(content, "content");
 
-        this.contentService.scanResourceElement(content, bindingResult, list);
+        this.contentService.scanEntity(content, bindingResult);
 
         Assertions.assertEquals("en", element.getDefaultLangCode());
-        Assertions.assertFalse(bindingResult.hasErrors());
+        Assertions.assertFalse(bindingResult.hasErrors(), bindingResult.toString());
+    }
+
+    @Test
+    void scanEntityShouldRejectListElementResourceOnlyInItsListLanguage() {
+        ListAttribute list = this.createImageList();
+        ImageAttribute element = (ImageAttribute) list.addAttribute("it");
+        element.setResource(this.createPlaceholder("44"), "it");
+        element.setText("Image IT", "it");
+        Content content = this.createContentWithList(list);
+        this.mockImageAsset("44", "Photo description");
+        BindingResult bindingResult = new BeanPropertyBindingResult(content, "content");
+
+        this.contentService.scanEntity(content, bindingResult);
+
+        Assertions.assertEquals(1, bindingResult.getErrorCount(), bindingResult.toString());
+        Assertions.assertEquals("List attribute 'image' - Lang 'Italiano' - Index '1' Invalid: null",
+                bindingResult.getAllErrors().get(0).getDefaultMessage());
     }
 
     @Test
@@ -813,6 +973,35 @@ class ContentServiceTest {
         imageAttribute.setType("Image");
         imageAttribute.setDefaultLangCode("en");
         return imageAttribute;
+    }
+
+    private ListAttribute createImageList() {
+        ImageAttribute nestedType = this.createImageAttribute();
+        nestedType.setHandler(new ResourceAttributeHandler());
+        ListAttribute list = new ListAttribute();
+        list.setName("images");
+        list.setType("List");
+        list.setDefaultLangCode("en");
+        list.setNestedAttributeType(nestedType);
+        return list;
+    }
+
+    private Content createContentWithList(ListAttribute list) {
+        Lang en = new Lang();
+        en.setCode("en");
+        en.setDescr("English");
+        en.setDefault(true);
+        Lang it = new Lang();
+        it.setCode("it");
+        it.setDescr("Italiano");
+        Mockito.lenient().when(this.langManager.getLangs()).thenReturn(List.of(en, it));
+        Mockito.lenient().when(this.langManager.getDefaultLang()).thenReturn(en);
+        list.setLangManager(this.langManager);
+        Content content = new Content();
+        content.setTypeCode("BNR");
+        content.setMainGroup(Group.FREE_GROUP_NAME);
+        content.addAttribute(list);
+        return content;
     }
 
     private Content createContentWithAttribute(ImageAttribute attribute) {
