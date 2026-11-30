@@ -13,10 +13,15 @@
  */
 package org.entando.entando.web.health;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.entando.entando.aps.system.services.health.IHealthService;
+import org.entando.entando.aps.system.services.health.IReadinessCheck;
 import org.entando.entando.aps.system.services.tenants.ITenantService;
 import org.entando.entando.aps.system.services.tenants.TenantService;
 import org.entando.entando.ent.util.EntLogging.EntLogFactory;
@@ -40,6 +45,7 @@ public class HealthController {
     private final IHealthService healthService;
     private final ITenantService tenantService;
     private boolean isExtendedCheck;
+    private List<IReadinessCheck> readinessChecks = new ArrayList<>();
 
     @Autowired
     public HealthController(IHealthService healthService, ITenantService tenantService, @Value("${entando.app.engine.health.check.type:standard}") String checkDb) {
@@ -58,6 +64,22 @@ public class HealthController {
                         .body(HealthDto.builder().mandatory(d.getMandatoryStatuses())
                                 .additionals(d.getAdditionalStatuses()).stats(d.getStats()).build());})
                 .orElse(new ResponseEntity<>(getStatus()));
+    }
+
+    @Autowired(required = false)
+    public void setReadinessChecks(List<IReadinessCheck> readinessChecks) {
+        this.readinessChecks = new ArrayList<>(readinessChecks);
+    }
+
+    @GetMapping(value = "/readiness", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ReadinessDto> isReady() {
+        Map<String, Boolean> checks = new LinkedHashMap<>();
+        checks.put("database", this.healthService.isHealthy());
+        for (IReadinessCheck check : this.readinessChecks) {
+            checks.put(check.getName(), check.isReady());
+        }
+        HttpStatus status = checks.containsValue(false) ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.OK;
+        return ResponseEntity.status(status).body(new ReadinessDto(checks));
     }
 
     private HttpStatus getStatus(){

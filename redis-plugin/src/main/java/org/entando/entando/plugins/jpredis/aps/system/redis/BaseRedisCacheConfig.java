@@ -30,6 +30,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
@@ -63,6 +64,14 @@ public class BaseRedisCacheConfig extends CachingConfigurerSupport {
         return LettuceCacheManager.builder(redisConnectionFactory)
                 .cacheDefaults(redisCacheConfiguration).cacheFrontendSupplier(cacheFrontendManager::getCacheFrontend)
                 .withInitialCacheConfigurations(cacheConfigurations).build();
+    }
+
+    protected static Duration commandTimeout() {
+        return Duration.ofSeconds(RedisEnvironmentVariables.commandTimeoutSeconds());
+    }
+
+    protected static LettuceClientConfiguration clientConfiguration() {
+        return LettuceClientConfiguration.builder().commandTimeout(commandTimeout()).build();
     }
 
     private static RedisCacheConfiguration createCacheConfiguration(long ttlInSeconds) {

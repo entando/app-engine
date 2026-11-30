@@ -40,10 +40,14 @@ public class SentinelScheduler extends TimerTask {
     public SentinelScheduler(RedisClient redisClient, CacheFrontendManager cacheFrontendManager) {
         this.redisClient = redisClient;
         this.cacheFrontendManager = cacheFrontendManager;
-        this.getMasterIp().ifPresent(ip -> {
-            this.currentMasterIp = ip;
-            logger.info("CURRENT master node '{}'", this.currentMasterIp);
-        });
+        try {
+            this.getMasterIp().ifPresent(ip -> {
+                this.currentMasterIp = ip;
+                logger.info("CURRENT master node '{}'", this.currentMasterIp);
+            });
+        } catch (RuntimeException e) {
+            logger.warn("Unable to read the current master node from Sentinel", e);
+        }
     }
 
     /**
