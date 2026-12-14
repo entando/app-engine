@@ -124,8 +124,7 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
         boolean expired = false;
         if (useCache) {
             Object cached = this.getCacheInfoManager().getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
-            if (cached instanceof ContentRenderizationInfo) {
-                ContentRenderizationInfo cachedInfo = (ContentRenderizationInfo) cached;
+            if (cached instanceof ContentRenderizationInfo cachedInfo) {
                 if (now < cachedInfo.getExpiresAt()) {
                     debug("hit", cacheKey, cachedInfo.getExpiresAt() - now);
                     return cachedInfo;
@@ -133,21 +132,7 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
                 expired = true;
             }
         }
-        ContentRenderizationInfo renderInfo;
-        try {
-            List<Group> userGroups = (null != user) ? this.getAuthorizationManager().getUserGroups(user) : new ArrayList<>();
-            if (authInfo.isUserAllowed(userGroups)) {
-                renderInfo = this.getBaseRenderizationInfo(authInfo, contentId, modelId, langCode, user, reqCtx);
-            } else {
-                String renderedContent = "Current user '" + ((null != user) ? user.getUsername() : "null") + "' can't view this content";
-                Content contentToRender = this.getContentManager().loadContent(contentId, true);
-                renderInfo = new ContentRenderizationInfo(contentToRender, renderedContent, modelId, langCode, null);
-                renderInfo.setRenderedContent(renderedContent);
-            }
-        } catch (Throwable t) {
-            _logger.error("Error while rendering content {}", contentId, t);
-            return null;
-        }
+        ContentRenderizationInfo renderInfo = this.renderForUser(authInfo, contentId, modelId, langCode, user, reqCtx);
         if (useCache && null != renderInfo) {
             renderInfo.setExpiresAt(now + ttlSeconds * 1000L);
             String[] groups = BaseContentDispenser.getRenderizationInfoCacheGroupsCsv(contentId, modelId).split(",");
@@ -155,6 +140,24 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
             debug(expired ? "expired-refresh" : "miss", cacheKey, ttlSeconds * 1000L);
         }
         return renderInfo;
+    }
+
+    private ContentRenderizationInfo renderForUser(PublicContentAuthorizationInfo authInfo, String contentId,
+            long modelId, String langCode, UserDetails user, RequestContext reqCtx) {
+        try {
+            List<Group> userGroups = (null != user) ? this.getAuthorizationManager().getUserGroups(user) : new ArrayList<>();
+            if (authInfo.isUserAllowed(userGroups)) {
+                return this.getBaseRenderizationInfo(authInfo, contentId, modelId, langCode, user, reqCtx);
+            }
+            String renderedContent = "Current user '" + ((null != user) ? user.getUsername() : "null") + "' can't view this content";
+            Content contentToRender = this.getContentManager().loadContent(contentId, true);
+            ContentRenderizationInfo renderInfo = new ContentRenderizationInfo(contentToRender, renderedContent, modelId, langCode, null);
+            renderInfo.setRenderedContent(renderedContent);
+            return renderInfo;
+        } catch (Throwable t) {
+            _logger.error("Error while rendering content {}", contentId, t);
+            return null;
+        }
     }
 
     protected long resolveRenderCacheTtlSeconds() {

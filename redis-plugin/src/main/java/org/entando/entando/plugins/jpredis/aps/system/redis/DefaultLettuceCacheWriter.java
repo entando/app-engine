@@ -62,6 +62,8 @@ class DefaultLettuceCacheWriter implements RedisCacheWriter, IFCacheWithPipeline
 
     private static final Logger logger = LoggerFactory.getLogger(DefaultLettuceCacheWriter.class);
 
+    private static final String VALUE_NOT_NULL = "Value must not be null!";
+
     /** Number of keys removed with a single UNLINK when a group is flushed. */
     static final int FLUSH_BATCH_SIZE = 500;
 
@@ -117,7 +119,7 @@ class DefaultLettuceCacheWriter implements RedisCacheWriter, IFCacheWithPipeline
 	public void put(String name, byte[] key, byte[] value, @Nullable Duration ttl) {
 		Assert.notNull(name, "Name must not be null!");
 		Assert.notNull(key, "Key must not be null!");
-		Assert.notNull(value, "Value must not be null!");
+		Assert.notNull(value, VALUE_NOT_NULL);
 		execute(name, connection -> {
 			if (shouldExpireWithin(ttl)) {
 				connection.set(key, value, Expiration.from(ttl.toMillis(), TimeUnit.MILLISECONDS), SetOption.upsert());
@@ -147,7 +149,7 @@ class DefaultLettuceCacheWriter implements RedisCacheWriter, IFCacheWithPipeline
 	public byte[] putIfAbsent(String name, byte[] key, byte[] value, @Nullable Duration ttl) {
 		Assert.notNull(name, "Name must not be null!");
 		Assert.notNull(key, "Key must not be null!");
-		Assert.notNull(value, "Value must not be null!");
+		Assert.notNull(value, VALUE_NOT_NULL);
 		return execute(name, connection -> {
 			if (isLockingCacheWriter()) {
 				doLock(name, connection);
@@ -330,7 +332,7 @@ class DefaultLettuceCacheWriter implements RedisCacheWriter, IFCacheWithPipeline
     boolean compareAndSet(String name, byte[] key, @Nullable byte[] expected, byte[] value, @Nullable Duration ttl) {
         Assert.notNull(name, "Name must not be null!");
         Assert.notNull(key, "Key must not be null!");
-        Assert.notNull(value, "Value must not be null!");
+        Assert.notNull(value, VALUE_NOT_NULL);
         byte[] expectedArg = (expected == null) ? new byte[0] : expected;
         byte[] expectAbsentArg = ((expected == null) ? "1" : "0").getBytes(StandardCharsets.UTF_8);
         byte[] ttlArg = String.valueOf(shouldExpireWithin(ttl) ? ttl.toMillis() : 0).getBytes(StandardCharsets.UTF_8);

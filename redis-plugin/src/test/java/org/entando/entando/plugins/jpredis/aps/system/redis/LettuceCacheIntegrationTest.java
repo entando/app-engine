@@ -83,6 +83,8 @@ class LettuceCacheIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        pods.forEach(Pod::close);
+        pods.clear();
         cacheFrontendManager.close();
         connectionFactory.destroy();
         redisClient.shutdown();
@@ -213,12 +215,6 @@ class LettuceCacheIntegrationTest {
     private static final String CACHE = ICacheInfoManager.DEFAULT_CACHE_NAME;
 
     private final List<Pod> pods = new ArrayList<>();
-
-    @AfterEach
-    void closePods() {
-        pods.forEach(Pod::close);
-        pods.clear();
-    }
 
     @Test
     void flushGroupRemovesTheRegisteredEntriesAndTheGroupOnly() {

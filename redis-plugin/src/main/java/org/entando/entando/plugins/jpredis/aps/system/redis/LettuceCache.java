@@ -206,7 +206,7 @@ public class LettuceCache extends RedisCache implements IAtomicUpdateCache, IFCa
 
     private Duration groupSetTtl() {
         Duration ttl = this.getCacheConfiguration().getTtlFunction().getTimeToLive(GROUP_SET_MARK, null);
-        if (null == ttl || ttl.isZero() || ttl.isNegative()) {
+        if (ttl.isZero() || ttl.isNegative()) {
             return null;
         }
         return ttl.multipliedBy(GROUP_SET_TTL_FACTOR);
@@ -217,7 +217,7 @@ public class LettuceCache extends RedisCache implements IAtomicUpdateCache, IFCa
         if (!(writer instanceof DefaultLettuceCacheWriter)) {
             throw new IllegalStateException("The groups of the cache '" + this.getName() + "' need a "
                     + DefaultLettuceCacheWriter.class.getSimpleName() + " but the cache writer is "
-                    + (null == writer ? "null" : writer.getClass().getName()));
+                    + writer.getClass().getName());
         }
         return (DefaultLettuceCacheWriter) writer;
     }
