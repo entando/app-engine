@@ -16,7 +16,9 @@ package org.entando.entando.plugins.jpredis.aps.system.redis;
 import io.lettuce.core.RedisCommandInterruptedException;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.support.caching.CacheFrontend;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.entando.entando.aps.system.services.cache.IAtomicUpdateCache;
+import org.entando.entando.aps.system.services.cache.IFCacheWithGroups;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.cache.RedisCache;
@@ -37,11 +40,17 @@ import org.springframework.lang.Nullable;
  * Extension of default RedisCache with Client-side caching support
  * @author E.Santoboni
  */
-public class LettuceCache extends RedisCache implements IAtomicUpdateCache {
+public class LettuceCache extends RedisCache implements IAtomicUpdateCache, IFCacheWithGroups {
     
     private static final Logger logger = LoggerFactory.getLogger(LettuceCache.class);
 
     static final int MAX_ATTEMPTS = 50;
+
+    /** Marks the keys of the sets that index the groups: {@code <cache>::~group~<group>}. */
+    static final String GROUP_SET_MARK = "~group~";
+
+    /** The set of a group lives this multiple of the time to live of the cache. */
+    static final int GROUP_SET_TTL_FACTOR = 2;
 
     private final Map<Object, Object> updateLocks = new ConcurrentHashMap<>();
     
@@ -163,6 +172,54 @@ public class LettuceCache extends RedisCache implements IAtomicUpdateCache {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while retrying a concurrent cache update", e);
         }
+    }
+
+    @Override
+    public void addToGroups(String key, String[] groups) {
+        if (null == groups || groups.length == 0) {
+            return;
+        }
+        if (logger.isDebugEnabled()) {
+            logger.debug("Group index (Redis sets, atomic): registering key '{}' of cache '{}' in groups {}", key,
+                    this.getName(), Arrays.toString(groups));
+        }
+        byte[][] setKeys = new byte[groups.length][];
+        for (int i = 0; i < groups.length; i++) {
+            setKeys[i] = this.groupSetKey(groups[i]);
+        }
+        this.groupsWriter().addToSets(this.getName(), setKeys, key.getBytes(StandardCharsets.UTF_8),
+                this.groupSetTtl());
+    }
+
+    @Override
+    public void flushGroup(String group) {
+        logger.debug("Group index (Redis sets, atomic): flushing group '{}' of cache '{}'", group, this.getName());
+        long flushed = this.groupsWriter().flushSet(this.getName(), this.groupSetKey(group),
+                member -> this.serializeCacheKey(this.createCacheKey(new String(member, StandardCharsets.UTF_8))));
+        logger.debug("Group index (Redis sets, atomic): group '{}' of cache '{}' flushed, {} keys removed", group,
+                this.getName(), flushed);
+    }
+
+    private byte[] groupSetKey(String group) {
+        return this.serializeCacheKey(this.createCacheKey(GROUP_SET_MARK + group));
+    }
+
+    private Duration groupSetTtl() {
+        Duration ttl = this.getCacheConfiguration().getTtlFunction().getTimeToLive(GROUP_SET_MARK, null);
+        if (null == ttl || ttl.isZero() || ttl.isNegative()) {
+            return null;
+        }
+        return ttl.multipliedBy(GROUP_SET_TTL_FACTOR);
+    }
+
+    private DefaultLettuceCacheWriter groupsWriter() {
+        RedisCacheWriter writer = this.getCacheWriter();
+        if (!(writer instanceof DefaultLettuceCacheWriter)) {
+            throw new IllegalStateException("The groups of the cache '" + this.getName() + "' need a "
+                    + DefaultLettuceCacheWriter.class.getSimpleName() + " but the cache writer is "
+                    + (null == writer ? "null" : writer.getClass().getName()));
+        }
+        return (DefaultLettuceCacheWriter) writer;
     }
 
 }

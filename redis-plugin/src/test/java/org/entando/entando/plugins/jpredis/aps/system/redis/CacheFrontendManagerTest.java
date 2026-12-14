@@ -1,5 +1,6 @@
 package org.entando.entando.plugins.jpredis.aps.system.redis;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisConnectionException;
 import io.lettuce.core.RedisConnectionStateListener;
@@ -14,6 +15,8 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -233,6 +236,73 @@ class CacheFrontendManagerTest {
             accessor.put("key", "value");
             Assertions.assertNull(accessor.get("key"));
             clientSideCachingMockedStatic.verify(enableCall, Mockito.times(1));
+        }
+    }
+
+    @Test
+    void localMapShouldDropEntriesAfterTheTimeToLive() {
+        AtomicLong nanos = new AtomicLong();
+        CacheAccessor<String, Object> accessor = accessorOf(10, 0, nanos::get);
+
+        accessor.put("key", "value");
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(9));
+        Assertions.assertEquals("value", accessor.get("key"));
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(2));
+
+        Assertions.assertNull(accessor.get("key"));
+    }
+
+    @Test
+    void localMapShouldBeLimitedInSize() {
+        CacheAccessor<String, Object> accessor = accessorOf(60, 2, () -> 0L);
+
+        for (int i = 0; i < 10; i++) {
+            accessor.put("key" + i, "value");
+        }
+
+        int present = 0;
+        for (int i = 0; i < 10; i++) {
+            present += (accessor.get("key" + i) != null) ? 1 : 0;
+        }
+        Assertions.assertTrue(present <= 2, "entries kept: " + present);
+    }
+
+    @Test
+    void localMapShouldNotExpireWhenTheTimeToLiveIsZero() {
+        AtomicLong nanos = new AtomicLong();
+        CacheAccessor<String, Object> accessor = accessorOf(0, 1, nanos::get);
+
+        accessor.put("key1", "value");
+        accessor.put("key2", "value");
+        nanos.addAndGet(TimeUnit.DAYS.toNanos(30));
+
+        Assertions.assertEquals("value", accessor.get("key1"));
+        Assertions.assertEquals("value", accessor.get("key2"));
+    }
+
+    @Test
+    void evictionShouldRemoveABoundedEntry() {
+        CacheAccessor<String, Object> accessor = accessorOf(60, 10, () -> 0L);
+        accessor.put("key", "value");
+
+        accessor.evict("key");
+
+        Assertions.assertNull(accessor.get("key"));
+    }
+
+    private CacheAccessor<String, Object> accessorOf(long ttlSeconds, long maxEntries, Ticker ticker) {
+        try (MockedStatic<ClientSideCaching> clientSideCachingMockedStatic = Mockito.mockStatic(
+                ClientSideCaching.class)) {
+            Verification enableCall = () -> ClientSideCaching.enable(Mockito.any(), Mockito.any(), Mockito.any());
+            clientSideCachingMockedStatic.when(enableCall).thenReturn(Mockito.mock(CacheFrontend.class));
+            CacheFrontendManager manager = new CacheFrontendManager(redisClient, executor, ttlSeconds, maxEntries,
+                    ticker);
+            try {
+                manager.getCacheFrontend();
+                return firstAccessor(clientSideCachingMockedStatic);
+            } finally {
+                manager.close();
+            }
         }
     }
 

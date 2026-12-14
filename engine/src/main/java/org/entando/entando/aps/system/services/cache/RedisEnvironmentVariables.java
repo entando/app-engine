@@ -24,6 +24,8 @@ public final class RedisEnvironmentVariables {
     private static final String REDIS_MASTER_NAME = "REDIS_MASTER_NAME";
     private static final String REDIS_PASSWORD = "REDIS_PASSWORD";
     private static final String REDIS_FEC_CHECK_DELAY_SEC = "REDIS_FEC_CHECK_DELAY_SEC";
+    private static final String REDIS_FEC_TTL_SEC = "REDIS_FEC_TTL_SEC";
+    private static final String REDIS_FEC_MAX_ENTRIES = "REDIS_FEC_MAX_ENTRIES";
     private static final String REDIS_USE_SENTINEL_EVENTS = "REDIS_USE_SENTINEL_EVENTS";
     private static final String REDIS_IO_THREAD_POOL_SIZE = "REDIS_IO_THREAD_POOL_SIZE";
 
@@ -67,6 +69,30 @@ public final class RedisEnvironmentVariables {
             return Integer.parseInt(System.getenv(REDIS_IO_THREAD_POOL_SIZE));
         } catch (NumberFormatException ex) {
             return 8;
+        }
+    }
+
+    /**
+     * @return the time to live, in seconds, of the entries of the local (client-side) cache; zero or less means no
+     * expiry and no size limit (default 60)
+     */
+    public static long frontEndCacheTtlSeconds() {
+        return getLong(REDIS_FEC_TTL_SEC, 60L);
+    }
+
+    /**
+     * @return the maximum number of entries of the local (client-side) cache, applied only with a positive time to
+     * live; zero or less means no limit (default 50000)
+     */
+    public static long frontEndCacheMaxEntries() {
+        return getLong(REDIS_FEC_MAX_ENTRIES, 50_000L);
+    }
+
+    private static long getLong(String name, long defaultValue) {
+        try {
+            return Long.parseLong(System.getenv(name).trim());
+        } catch (NumberFormatException | NullPointerException ex) {
+            return defaultValue;
         }
     }
 

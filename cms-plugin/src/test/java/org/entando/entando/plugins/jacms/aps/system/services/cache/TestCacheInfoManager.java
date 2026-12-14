@@ -30,6 +30,7 @@ import com.agiletec.aps.system.services.user.UserDetails;
 import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
 import com.agiletec.plugins.jacms.aps.system.services.content.IContentManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.BaseContentListHelper;
+import com.agiletec.plugins.jacms.aps.system.services.content.helper.ExpiringContentListCache;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.IContentListHelper;
 import com.agiletec.plugins.jacms.aps.system.services.content.model.Content;
 import com.agiletec.plugins.jacms.aps.system.services.contentmodel.ContentModel;
@@ -39,6 +40,7 @@ import com.agiletec.plugins.jacms.aps.system.services.dispenser.ContentRenderiza
 import com.agiletec.plugins.jacms.aps.system.services.dispenser.IContentDispenser;
 import org.entando.entando.aps.system.services.cache.ICacheInfoManager;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.cache.CacheManager;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -214,11 +216,11 @@ class TestCacheInfoManager extends BaseTestCase {
             MockContentListBean bean = new MockContentListBean();
             bean.setContentType("ART");
             assertTrue(bean.isCacheable());
-            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser);
-            assertNull(this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey));
+            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser) + ExpiringContentListCache.KEY_SUFFIX;
+            assertNull(this.cachedList(cacheKey));
             List<String> contents = this._contentListHelper.getContentsId(bean, guestUser);
             assertTrue(contents.size() > 0);
-            List<String> cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            List<String> cachedContents = this.cachedList(cacheKey);
             assertNotNull(cachedContents);
             assertEquals(contents.size(), cachedContents.size());
             for (int i = 0; i < cachedContents.size(); i++) {
@@ -237,18 +239,18 @@ class TestCacheInfoManager extends BaseTestCase {
             MockContentListBean bean = new MockContentListBean();
             bean.setContentType("ART");
             assertTrue(bean.isCacheable());
-            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser);
+            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser) + ExpiringContentListCache.KEY_SUFFIX;
             List<String> extractedContents = this._contentListHelper.getContentsId(bean, guestUser);
-            List<String> cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            List<String> cachedContents = this.cachedList(cacheKey);
             assertNotNull(cachedContents);
             assertEquals(extractedContents.size(), cachedContents.size());
 
             contentId = this.createMockContent();
             super.waitNotifyingThread();
-            cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            cachedContents = this.cachedList(cacheKey);
             assertNull(cachedContents);
             List<String> newExtractedContents = this._contentListHelper.getContentsId(bean, guestUser);
-            cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            cachedContents = this.cachedList(cacheKey);
             assertNotNull(cachedContents);
             assertEquals(newExtractedContents.size(), cachedContents.size());
             assertEquals(newExtractedContents.size(), extractedContents.size() + 1);
@@ -270,19 +272,19 @@ class TestCacheInfoManager extends BaseTestCase {
             MockContentListBean bean = new MockContentListBean();
             bean.setContentType("ART");
             assertTrue(bean.isCacheable());
-            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser);
+            String cacheKey = BaseContentListHelper.buildCacheKey(bean, guestUser) + ExpiringContentListCache.KEY_SUFFIX;
             List<String> extractedContents = this._contentListHelper.getContentsId(bean, guestUser);
-            List<String> cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            List<String> cachedContents = this.cachedList(cacheKey);
             assertNotNull(cachedContents);
             assertEquals(extractedContents.size(), cachedContents.size());
 
             String cacheGroupId = JacmsSystemConstants.CONTENTS_ID_CACHE_GROUP_PREFIX + "ART";
             this._cacheInfoManager.flushGroup(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheGroupId);
-            cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            cachedContents = this.cachedList(cacheKey);
             assertNull(cachedContents);
 
             extractedContents = this._contentListHelper.getContentsId(bean, guestUser);
-            cachedContents = (List<String>) this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            cachedContents = this.cachedList(cacheKey);
             assertNotNull(cachedContents);
             assertEquals(extractedContents.size(), cachedContents.size());
         } catch (Throwable t) {
@@ -290,7 +292,42 @@ class TestCacheInfoManager extends BaseTestCase {
         }
     }
 
+    @Test
+    void testGetContentsRefreshedAfterTimeToLiveWhenGroupRegistrationIsLost() throws Throwable {
+        BaseContentListHelper helper = (BaseContentListHelper) this._contentListHelper;
+        helper.setListCacheTtlSeconds(1L);
+        String contentId = null;
+        try {
+            UserDetails guestUser = super.getUser(SystemConstants.GUEST_USER_NAME);
+            MockContentListBean bean = new MockContentListBean();
+            bean.setContentType("ART");
+            List<String> before = this._contentListHelper.getContentsId(bean, guestUser);
+
+            CacheManager springCacheManager = this.getApplicationContext().getBean(CacheManager.class);
+            springCacheManager.getCache(ICacheInfoManager.CACHE_INFO_MANAGER_CACHE_NAME)
+                    .evict(ICacheInfoManager.GROUP_CACHE_NAME_PREFIX + ICacheInfoManager.DEFAULT_CACHE_NAME);
+            contentId = this.createMockContent();
+            super.waitNotifyingThread();
+
+            assertEquals(before.size(), this._contentListHelper.getContentsId(bean, guestUser).size(),
+                    "the flush at publication does not reach a list whose registration is lost");
+            Thread.sleep(1200L);
+            List<String> after = this._contentListHelper.getContentsId(bean, guestUser);
+            assertEquals(before.size() + 1, after.size());
+            assertTrue(after.contains(contentId));
+        } finally {
+            helper.setListCacheTtlSeconds(null);
+            this.deleteMockContent(contentId);
+        }
+    }
+
     //----------------------------------------------
+    private List<String> cachedList(String cacheKey) {
+        Object cached = this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+        return (cached instanceof ExpiringContentListCache.Entry)
+                ? ((ExpiringContentListCache.Entry) cached).getContentsId() : null;
+    }
+
     protected String createMockContent() throws Throwable {
         Content content = this._contentManager.loadContent("ART1", false);
         content.setId(null);

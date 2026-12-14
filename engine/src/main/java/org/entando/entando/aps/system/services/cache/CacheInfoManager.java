@@ -141,18 +141,51 @@ public class CacheInfoManager extends AbstractService implements ICacheInfoManag
     public void putInCache(String targetCache, String key, Object obj, String[] groups) {
         Cache cache = this.getCache(targetCache);
         cache.put(key, obj);
-        this.accessOnGroupMapping(targetCache, 1, groups, key);
+        this.registerInGroups(targetCache, key, groups);
     }
 
     @Override
     public void putInGroup(String targetCache, String key, String[] groups) {
-        this.accessOnGroupMapping(targetCache, 1, groups, key);
+        this.registerInGroups(targetCache, key, groups);
     }
 
     @Override
     public void flushGroup(String targetCache, String group) {
         String[] groups = {group};
+        IFCacheWithGroups cacheWithGroups = this.getCacheWithGroups(targetCache);
+        if (null != cacheWithGroups) {
+            cacheWithGroups.flushGroup(group);
+            if (this.isLegacyGroupFlushEnabled()) {
+                this.accessOnGroupMapping(targetCache, -1, groups, null);
+            }
+            return;
+        }
         this.accessOnGroupMapping(targetCache, -1, groups, null);
+    }
+
+    private void registerInGroups(String targetCache, String key, String[] groups) {
+        IFCacheWithGroups cacheWithGroups = this.getCacheWithGroups(targetCache);
+        if (null != cacheWithGroups) {
+            cacheWithGroups.addToGroups(key, groups);
+        } else {
+            this.accessOnGroupMapping(targetCache, 1, groups, key);
+        }
+    }
+
+    private IFCacheWithGroups getCacheWithGroups(String targetCache) {
+        if (!this.isGroupsFeatureEnabled()) {
+            return null;
+        }
+        Cache cache = this.getCache(targetCache);
+        return (cache instanceof IFCacheWithGroups) ? (IFCacheWithGroups) cache : null;
+    }
+
+    protected boolean isGroupsFeatureEnabled() {
+        return IFCacheWithGroups.CACHE_GROUPS_ENABLED;
+    }
+
+    protected boolean isLegacyGroupFlushEnabled() {
+        return IFCacheWithGroups.CACHE_GROUPS_LEGACY_FLUSH_ENABLED;
     }
 
     protected synchronized void accessOnGroupMapping(String targetCache, int operationId, String[] groups, String key) {

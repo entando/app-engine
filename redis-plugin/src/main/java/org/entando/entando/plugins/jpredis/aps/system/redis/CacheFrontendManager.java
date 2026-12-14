@@ -1,5 +1,7 @@
 package org.entando.entando.plugins.jpredis.aps.system.redis;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import io.lettuce.core.RedisChannelHandler;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisConnectionStateListener;
@@ -36,6 +38,9 @@ public class CacheFrontendManager {
     private final AtomicReference<Generation> current = new AtomicReference<>();
     private final long maxRetryDelayMillis;
     private final ScheduledExecutorService executor;
+    private final long localCacheTtlSeconds;
+    private final long localCacheMaxEntries;
+    private final Ticker ticker;
 
     private final AtomicReference<Generation> refreshTarget = new AtomicReference<>();
     private final AtomicBoolean refreshScheduled = new AtomicBoolean();
@@ -52,9 +57,18 @@ public class CacheFrontendManager {
     }
 
     CacheFrontendManager(RedisClient redisClient, ScheduledExecutorService executor) {
+        this(redisClient, executor, RedisEnvironmentVariables.frontEndCacheTtlSeconds(),
+                RedisEnvironmentVariables.frontEndCacheMaxEntries(), Ticker.systemTicker());
+    }
+
+    CacheFrontendManager(RedisClient redisClient, ScheduledExecutorService executor, long localCacheTtlSeconds,
+            long localCacheMaxEntries, Ticker ticker) {
         this.redisClient = redisClient;
         this.maxRetryDelayMillis = TimeUnit.SECONDS.toMillis(RedisEnvironmentVariables.frontEndCacheCheckDelay());
         this.executor = executor;
+        this.localCacheTtlSeconds = localCacheTtlSeconds;
+        this.localCacheMaxEntries = localCacheMaxEntries;
+        this.ticker = ticker;
     }
 
     /**
@@ -105,7 +119,8 @@ public class CacheFrontendManager {
     private Generation buildGeneration() {
         StatefulRedisConnection<String, Object> connection = redisClient.connect(new SerializedObjectCodec());
         TrackingArgs trackingArgs = TrackingArgs.Builder.enabled().bcast();
-        GatedCacheAccessor accessor = new GatedCacheAccessor();
+        GatedCacheAccessor accessor = new GatedCacheAccessor(this.localCacheTtlSeconds, this.localCacheMaxEntries,
+                this.ticker);
         CacheFrontend<String, Object> frontend;
         try {
             frontend = ClientSideCaching.enable(accessor, connection, trackingArgs);
@@ -193,8 +208,23 @@ public class CacheFrontendManager {
 
     private static final class GatedCacheAccessor implements CacheAccessor<String, Object> {
 
-        private final Map<String, Object> map = new ConcurrentHashMap<>();
+        private final Map<String, Object> map;
         private volatile boolean active = true;
+
+        private GatedCacheAccessor(long ttlSeconds, long maxEntries, Ticker ticker) {
+            if (ttlSeconds > 0) {
+                Caffeine<Object, Object> builder = Caffeine.newBuilder()
+                        .expireAfterWrite(ttlSeconds, TimeUnit.SECONDS)
+                        .executor(Runnable::run)
+                        .ticker(ticker);
+                if (maxEntries > 0) {
+                    builder.maximumSize(maxEntries);
+                }
+                this.map = builder.<String, Object>build().asMap();
+            } else {
+                this.map = new ConcurrentHashMap<>();
+            }
+        }
 
         @Override
         public Object get(String key) {

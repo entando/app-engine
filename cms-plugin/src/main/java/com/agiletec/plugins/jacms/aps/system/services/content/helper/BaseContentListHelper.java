@@ -44,6 +44,7 @@ public class BaseContentListHelper implements IContentListHelper {
 
     private IContentManager contentManager;
     private ICacheInfoManager cacheInfoManager;
+    private Long listCacheTtlSeconds;
 
     @Override
     public EntitySearchFilter[] getFilters(String contentType, String filtersShowletParam, String langCode) {
@@ -73,39 +74,37 @@ public class BaseContentListHelper implements IContentListHelper {
 
     @Override
     public List<String> getContentsId(IContentListBean bean, UserDetails user) throws Throwable {
-        String cacheKey = buildCacheKey(bean, user);
-        if (bean.isCacheable()) {
-            List<String> values = (List<String>) this.getCacheInfoManager().getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
-            if (values != null) {
-                return values;
+        ExpiringContentListCache.ListLoader loader = () -> {
+            try {
+                if (null == bean.getContentType()) {
+                    throw new EntException("Content type not defined");
+                }
+                Collection<String> userGroupCodes = getAllowedGroupCodes(user);
+                return this.getContentManager().loadPublicContentsId(bean.getContentType(), bean.getCategories(),
+                        bean.isOrClauseCategoryFilter(), bean.getFilters(), userGroupCodes);
+            } catch (Throwable t) {
+                logger.error("Error extracting contents id", t);
+                throw new EntException("Error extracting contents id", t);
             }
+        };
+        if (!bean.isCacheable()) {
+            return loader.load();
         }
-        String key = BaseContentListHelper.buildCacheKey(bean, user);
-        this.releaseCache(bean, user);
-        List<String> contentsId = null;
-        try {
-            if (null == bean.getContentType()) {
-                throw new EntException("Content type not defined");
-            }
-            Collection<String> userGroupCodes = getAllowedGroupCodes(user);
-            contentsId = this.getContentManager().loadPublicContentsId(bean.getContentType(), bean.getCategories(), bean.isOrClauseCategoryFilter(), bean.getFilters(), userGroupCodes);
-            this.getCacheInfoManager().putInGroup(ICacheInfoManager.DEFAULT_CACHE_NAME, key, new String[]{JacmsSystemConstants.CONTENTS_ID_CACHE_GROUP_PREFIX + bean.getContentType()});
-            if (bean.isCacheable()) {
-                this.getCacheInfoManager().putInCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey, contentsId);
-            }
-        } catch (Throwable t) {
-            logger.error("Error extracting contents id", t);
-            throw new EntException("Error extracting contents id", t);
-        }
-        return contentsId;
+        return ExpiringContentListCache.getOrLoad(this.getCacheInfoManager(), this.resolveListCacheTtlSeconds(),
+                BaseContentListHelper.buildCacheKey(bean, user),
+                () -> new String[]{JacmsSystemConstants.CONTENTS_ID_CACHE_GROUP_PREFIX + bean.getContentType()},
+                loader);
     }
 
-    private void releaseCache(IContentListBean bean, UserDetails user) {
-        String key = BaseContentListHelper.buildCacheKey(bean, user);
-        boolean isExpired = this.getCacheInfoManager().isExpired(ICacheInfoManager.DEFAULT_CACHE_NAME, key);
-        if (isExpired) {
-            this.getCacheInfoManager().flushEntry(ICacheInfoManager.DEFAULT_CACHE_NAME, key);
-        }
+    protected long resolveListCacheTtlSeconds() {
+        return ExpiringContentListCache.resolveTtlSeconds(this.listCacheTtlSeconds);
+    }
+
+    /**
+     * @param listCacheTtlSeconds time to live of the cached lists; null uses {@link ExpiringContentListCache#TTL_PROPERTY}
+     */
+    public void setListCacheTtlSeconds(Long listCacheTtlSeconds) {
+        this.listCacheTtlSeconds = listCacheTtlSeconds;
     }
 
     /**
