@@ -503,13 +503,72 @@ class LettuceCacheIntegrationTest {
         Assertions.assertNull(podB.cache.get("shared"));
     }
 
+    @Test
+    @Timeout(300)
+    void twoPodsRegisteringInTheSameGroupLoseKeysInTheLegacyMapButNotInTheSets() throws Exception {
+        Pod podA = newPod();
+        Pod podB = newPod();
+        CacheInfoManager legacyA = podA.manager(false);
+        CacheInfoManager legacyB = podB.manager(false);
+        int keysPerPod = 150;
+        int legacyLost = 0;
+        for (int round = 1; round <= 20 && legacyLost == 0; round++) {
+            String group = "legacy-" + round + "-" + UUID.randomUUID();
+            List<String> keysA = keys(group, "a", keysPerPod);
+            List<String> keysB = keys(group, "b", keysPerPod);
+            registerConcurrently(legacyA, keysA, legacyB, keysB, group);
+
+            legacyA.flushGroup(CACHE, group);
+
+            legacyLost += countExisting(keysA) + countExisting(keysB);
+        }
+        Assertions.assertTrue(legacyLost > 0,
+                "the legacy map is expected to lose registrations when two pods write it concurrently");
+
+        String group = "sets-" + UUID.randomUUID();
+        List<String> keysA = keys(group, "a", keysPerPod);
+        List<String> keysB = keys(group, "b", keysPerPod);
+        registerConcurrently(podA.manager, keysA, podB.manager, keysB, group);
+
+        podA.manager.flushGroup(CACHE, group);
+
+        Assertions.assertEquals(0, countExisting(keysA) + countExisting(keysB));
+    }
+
+    private void registerConcurrently(CacheInfoManager managerA, List<String> keysA, CacheInfoManager managerB,
+            List<String> keysB, String group) throws InterruptedException {
+        CountDownLatch start = new CountDownLatch(1);
+        List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+        Thread a = registrar(managerA, keysA, group, start, errors);
+        Thread b = registrar(managerB, keysB, group, start, errors);
+        a.start();
+        b.start();
+        start.countDown();
+        a.join();
+        b.join();
+        Assertions.assertTrue(errors.isEmpty(), "registration failed: " + errors);
+    }
+
+    private int countExisting(List<String> keys) {
+        int existing = 0;
+        for (String key : keys) {
+            existing += exists(key) ? 1 : 0;
+        }
+        return existing;
+    }
+
     private Thread registrar(Pod pod, List<String> keys, String group, CountDownLatch start,
+            List<Throwable> errors) {
+        return registrar(pod.manager, keys, group, start, errors);
+    }
+
+    private Thread registrar(CacheInfoManager manager, List<String> keys, String group, CountDownLatch start,
             List<Throwable> errors) {
         return new Thread(() -> {
             try {
                 start.await();
                 for (String key : keys) {
-                    pod.manager.putInCache(CACHE, key, "v", new String[]{group});
+                    manager.putInCache(CACHE, key, "v", new String[]{group});
                 }
             } catch (Throwable t) {
                 errors.add(t);

@@ -26,6 +26,7 @@ import org.entando.entando.plugins.jacms.aps.system.services.MockContentListBean
 import com.agiletec.aps.BaseTestCase;
 import com.agiletec.aps.system.RequestContext;
 import com.agiletec.aps.system.SystemConstants;
+import com.agiletec.aps.system.common.entity.model.attribute.ITextAttribute;
 import com.agiletec.aps.system.services.user.UserDetails;
 import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
 import com.agiletec.plugins.jacms.aps.system.services.content.IContentManager;
@@ -318,10 +319,62 @@ class TestCacheInfoManager extends BaseTestCase {
         } finally {
             helper.setListCacheTtlSeconds(null);
             this.deleteMockContent(contentId);
+            this._cacheInfoManager.flushAll(ICacheInfoManager.DEFAULT_CACHE_NAME);
+        }
+    }
+
+    @Test
+    void testGetRenderedContentRefreshedAfterTimeToLiveWhenGroupRegistrationIsLost() throws Throwable {
+        BaseContentDispenser dispenser = (BaseContentDispenser) this._contentDispenser;
+        dispenser.setRenderCacheTtlSeconds(1L);
+        RequestContext reqCtx = this.getRequestContext();
+        String contentId = null;
+        long modelId = 19731;
+        try {
+            ContentModel model = new ContentModel();
+            model.setContentType("ART");
+            model.setDescription("Test Content Model");
+            model.setId((int) modelId);
+            model.setContentShape("title=$content.Titolo.getText()");
+            this._contentModelManager.addContentModel(model);
+            contentId = this.publishCopyOfArt1("V1");
+            assertTrue(this.render(contentId, modelId, reqCtx).contains("V1"));
+
+            CacheManager springCacheManager = this.getApplicationContext().getBean(CacheManager.class);
+            springCacheManager.getCache(ICacheInfoManager.CACHE_INFO_MANAGER_CACHE_NAME)
+                    .evict(ICacheInfoManager.GROUP_CACHE_NAME_PREFIX + ICacheInfoManager.DEFAULT_CACHE_NAME);
+            Content content = this._contentManager.loadContent(contentId, true);
+            ((ITextAttribute) content.getAttribute("Titolo")).setText("V2", "en");
+            this._contentManager.insertOnLineContent(content);
+            super.waitNotifyingThread();
+
+            assertTrue(this.render(contentId, modelId, reqCtx).contains("V1"),
+                    "the flush at publication does not reach a render whose registration is lost");
+            Thread.sleep(1200L);
+            assertTrue(this.render(contentId, modelId, reqCtx).contains("V2"));
+        } finally {
+            dispenser.setRenderCacheTtlSeconds(null);
+            this.deleteMockContentObject(contentId, modelId);
+            this._cacheInfoManager.flushAll(ICacheInfoManager.DEFAULT_CACHE_NAME);
         }
     }
 
     //----------------------------------------------
+    private String publishCopyOfArt1(String title) throws Throwable {
+        Content content = this._contentManager.loadContent("ART1", false);
+        content.setId(null);
+        ((ITextAttribute) content.getAttribute("Titolo")).setText(title, "en");
+        this._contentManager.insertOnLineContent(content);
+        assertNotNull(content.getId());
+        return content.getId();
+    }
+
+    private String render(String contentId, long modelId, RequestContext reqCtx) {
+        ContentRenderizationInfo info = this._contentDispenser.getRenderizationInfo(contentId, modelId, "en", reqCtx);
+        assertNotNull(info);
+        return info.getCachedRenderedContent();
+    }
+
     private List<String> cachedList(String cacheKey) {
         Object cached = this._cacheInfoManager.getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
         return (cached instanceof ExpiringContentListCache.Entry)
