@@ -64,6 +64,16 @@ class RedisEnvironmentVariablesTest {
     }
 
     @Test
+    void testFrontEndCacheTtlSeconds() {
+        Assertions.assertEquals(60L, RedisEnvironmentVariables.frontEndCacheTtlSeconds());
+    }
+
+    @Test
+    void testFrontEndCacheMaxEntries() {
+        Assertions.assertEquals(50_000L, RedisEnvironmentVariables.frontEndCacheMaxEntries());
+    }
+
+    @Test
     void testUseSentinelEvents() {
         Assertions.assertTrue(RedisEnvironmentVariables.useSentinelEvents());
     }

@@ -23,6 +23,7 @@ import java.util.*;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -194,5 +195,150 @@ class CacheInfoManagerTest {
 		Mockito.verify(cache, Mockito.times(expectedEvict)).evict(Mockito.any(Object.class));
 		Mockito.verify(cache, Mockito.times(1)).put(Mockito.startsWith(ICacheInfoManager.GROUP_CACHE_NAME_PREFIX), Mockito.any(Object.class));
 	}
-	
+
+    @Nested
+    class GroupIndex {
+
+        private static final String CACHE_NAME = ICacheInfoManager.DEFAULT_CACHE_NAME;
+        private static final String GROUPS_KEY = ICacheInfoManager.GROUP_CACHE_NAME_PREFIX + CACHE_NAME;
+
+        private Cache groupsCache;
+        private Cache plainCache;
+        private CacheManager groupsCacheManager;
+        private Map<String, Object> infoStore;
+
+        @BeforeEach
+        void setUpGroupIndex() {
+            this.groupsCache = Mockito.mock(Cache.class, Mockito.withSettings().extraInterfaces(IFCacheWithGroups.class));
+            this.plainCache = Mockito.mock(Cache.class);
+            Cache infoCache = Mockito.mock(Cache.class);
+            this.infoStore = new HashMap<>();
+            Mockito.lenient().when(infoCache.get(Mockito.anyString())).thenAnswer(i -> {
+                Object value = this.infoStore.get(i.getArgument(0));
+                return null == value ? null : (Cache.ValueWrapper) () -> value;
+            });
+            Mockito.lenient().doAnswer(i -> this.infoStore.put(i.getArgument(0), i.getArgument(1))).when(infoCache)
+                    .put(Mockito.anyString(), Mockito.any());
+            this.groupsCacheManager = Mockito.mock(CacheManager.class);
+            Mockito.lenient().when(this.groupsCacheManager.getCache(CACHE_NAME)).thenReturn(this.groupsCache);
+            Mockito.lenient().when(this.groupsCacheManager.getCache("plain")).thenReturn(this.plainCache);
+            Mockito.lenient().when(this.groupsCacheManager.getCache(ICacheInfoManager.CACHE_INFO_MANAGER_CACHE_NAME))
+                    .thenReturn(infoCache);
+        }
+
+        private CacheInfoManager manager(boolean capabilityEnabled, boolean legacyFlush) {
+            CacheInfoManager manager = new CacheInfoManager() {
+                @Override
+                protected boolean isGroupsFeatureEnabled() {
+                    return capabilityEnabled;
+                }
+
+                @Override
+                protected boolean isLegacyGroupFlushEnabled() {
+                    return legacyFlush;
+                }
+            };
+            manager.setSpringCacheManager(this.groupsCacheManager);
+            return manager;
+        }
+
+        private IFCacheWithGroups capability() {
+            return (IFCacheWithGroups) this.groupsCache;
+        }
+
+        @Test
+        void putInCacheWithGroupsPutsTheEntryAndDelegatesTheRegistration() {
+            String[] groups = {"g1", "g2"};
+
+            this.manager(true, false).putInCache(CACHE_NAME, "k", "v", groups);
+
+            Mockito.verify(this.groupsCache).put("k", "v");
+            Mockito.verify(this.capability()).addToGroups("k", groups);
+            Mockito.verify(this.groupsCacheManager, Mockito.never())
+                    .getCache(ICacheInfoManager.CACHE_INFO_MANAGER_CACHE_NAME);
+            Assertions.assertTrue(this.infoStore.isEmpty(), "the legacy map must not be written");
+        }
+
+        @Test
+        void putInGroupOnlyDelegatesTheRegistration() {
+            String[] groups = {"g1"};
+
+            this.manager(true, false).putInGroup(CACHE_NAME, "k", groups);
+
+            Mockito.verify(this.capability()).addToGroups("k", groups);
+            Mockito.verify(this.groupsCache, Mockito.never()).put(Mockito.anyString(), Mockito.any());
+            Assertions.assertTrue(this.infoStore.isEmpty());
+        }
+
+        @Test
+        void flushGroupIsDelegatedAndTheLegacyMapIsNotTouched() {
+            this.manager(true, false).flushGroup(CACHE_NAME, "g1");
+
+            Mockito.verify(this.capability()).flushGroup("g1");
+            Mockito.verify(this.groupsCacheManager, Mockito.never())
+                    .getCache(ICacheInfoManager.CACHE_INFO_MANAGER_CACHE_NAME);
+            Mockito.verify(this.groupsCache, Mockito.never()).evict(Mockito.any());
+        }
+
+        @Test
+        void flushGroupWithLegacyFlushAlsoFlushesTheKeysRegisteredInTheLegacyMap() {
+            Map<String, List<String>> legacy = new HashMap<>();
+            legacy.put("g1", Arrays.asList("old-1", "old-2"));
+            legacy.put("g2", Arrays.asList("other"));
+            this.infoStore.put(GROUPS_KEY, legacy);
+
+            this.manager(true, true).flushGroup(CACHE_NAME, "g1");
+
+            Mockito.verify(this.capability()).flushGroup("g1");
+            Mockito.verify(this.groupsCache).evict("old-1");
+            Mockito.verify(this.groupsCache).evict("old-2");
+            Mockito.verify(this.groupsCache, Mockito.never()).evict("other");
+        }
+
+        @Test
+        void withTheFeatureOffTheLegacyMapIsUsedEvenIfTheCacheHasTheCapability() {
+            CacheInfoManager manager = this.manager(false, false);
+
+            manager.putInCache(CACHE_NAME, "k", "v", new String[]{"g1"});
+
+            Mockito.verify(this.capability(), Mockito.never()).addToGroups(Mockito.anyString(), Mockito.any());
+            @SuppressWarnings("unchecked")
+            Map<String, List<String>> legacy = (Map<String, List<String>>) this.infoStore.get(GROUPS_KEY);
+            Assertions.assertEquals(Arrays.asList("k"), legacy.get("g1"));
+
+            manager.flushGroup(CACHE_NAME, "g1");
+
+            Mockito.verify(this.capability(), Mockito.never()).flushGroup(Mockito.anyString());
+            Mockito.verify(this.groupsCache).evict("k");
+        }
+
+        @Test
+        void aCacheWithoutTheCapabilityUsesTheLegacyMapEvenWithTheFeatureOn() {
+            CacheInfoManager manager = this.manager(true, false);
+
+            manager.putInCache("plain", "k", "v", new String[]{"g1"});
+
+            Mockito.verify(this.plainCache).put("k", "v");
+            @SuppressWarnings("unchecked")
+            Map<String, List<String>> legacy = (Map<String, List<String>>) this.infoStore
+                    .get(ICacheInfoManager.GROUP_CACHE_NAME_PREFIX + "plain");
+            Assertions.assertEquals(Arrays.asList("k"), legacy.get("g1"));
+
+            manager.flushGroup("plain", "g1");
+
+            Mockito.verify(this.plainCache).evict("k");
+        }
+
+        @Test
+        void theFeatureIsOffWhenTheEnvironmentDoesNotEnableIt() {
+            if (null == System.getenv("ENTANDO_FEATURE_FLAGS")) {
+                Assertions.assertFalse(IFCacheWithGroups.CACHE_GROUPS_ENABLED);
+                Assertions.assertFalse(IFCacheWithGroups.CACHE_GROUPS_LEGACY_FLUSH_ENABLED);
+                CacheInfoManager plain = new CacheInfoManager();
+                Assertions.assertFalse(plain.isGroupsFeatureEnabled());
+                Assertions.assertFalse(plain.isLegacyGroupFlushEnabled());
+            }
+        }
+    }
+
 }

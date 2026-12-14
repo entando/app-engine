@@ -163,6 +163,18 @@ public class PublicContentAuthorizationInfo implements Serializable {
 	public String getContentType() {
 		return _contentType;
 	}
+	/**
+	 * @return the instant (epoch milliseconds) after which this cached information must not be served; 0 when none was
+	 * recorded, which the helper treats as expired
+	 */
+	public long getExpiresAt() {
+		return _expiresAt;
+	}
+	
+	void setExpiresAt(long expiresAt) {
+		this._expiresAt = expiresAt;
+	}
+	
 	public String getMainGroup() {
 		return _mainGroup;
 	}
@@ -171,6 +183,7 @@ public class PublicContentAuthorizationInfo implements Serializable {
 	private String _contentType;
 	
 	private String _mainGroup;
+	private long _expiresAt;
 	
 	private String[] _allowedGroups = new String[0];
 	private String[] _protectedResourcesId = new String[0];

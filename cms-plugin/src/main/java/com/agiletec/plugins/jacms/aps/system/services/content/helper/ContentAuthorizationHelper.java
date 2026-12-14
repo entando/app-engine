@@ -21,16 +21,19 @@ import org.entando.entando.ent.util.EntLogging.EntLogger;
 import org.entando.entando.ent.util.EntLogging.EntLogFactory;
 
 import org.entando.entando.ent.exception.EntException;
+import com.agiletec.aps.system.ApsSystemUtils.ApsDeepDebug;
 import com.agiletec.aps.system.services.authorization.IAuthorizationManager;
 import com.agiletec.aps.system.services.group.Group;
 import com.agiletec.aps.system.services.lang.ILangManager;
 import com.agiletec.aps.system.services.user.UserDetails;
 import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
+import com.agiletec.plugins.jacms.aps.system.services.cache.CacheTtlResolver;
 import com.agiletec.plugins.jacms.aps.system.services.cache.CmsCacheWrapperManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.IContentManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.model.Content;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.Cacheable;
+import java.util.function.LongSupplier;
+import org.apache.commons.codec.digest.DigestUtils;
 
 /**
  * Return informations of content authorization
@@ -38,6 +41,10 @@ import org.springframework.cache.annotation.Cacheable;
  * @author E.Santoboni
  */
 public class ContentAuthorizationHelper implements IContentAuthorizationHelper {
+
+    public static final String AUTH_INFO_CACHE_TTL_PROPERTY = "CMS_AUTH_INFO_CACHE_TTL_SECONDS";
+    public static final long DEFAULT_AUTH_INFO_CACHE_TTL_SECONDS = 60L;
+    public static final String DEBUG_TAG = "auth-info-cache";
 
     private static final EntLogger _logger = EntLogFactory.getSanitizedLogger(ContentAuthorizationHelper.class);
 
@@ -110,18 +117,33 @@ public class ContentAuthorizationHelper implements IContentAuthorizationHelper {
     }
 
     @Override
-    @Cacheable(value = ICacheInfoManager.DEFAULT_CACHE_NAME,
-            key = "'" + JacmsSystemConstants.CONTENT_AUTH_INFO_CACHE_PREFIX + "'.concat(#contentId)")
     public PublicContentAuthorizationInfo getAuthorizationInfo(String contentId) {
         return this.getAuthorizationInfo(contentId, true);
     }
-    
+
     @Override
-    @Cacheable(value = ICacheInfoManager.DEFAULT_CACHE_NAME, condition = "#cacheable",
-            key = "'" + JacmsSystemConstants.CONTENT_AUTH_INFO_CACHE_PREFIX + "'.concat(#contentId)")
     public PublicContentAuthorizationInfo getAuthorizationInfo(String contentId, boolean cacheable) {
-        PublicContentAuthorizationInfo authInfo = null;
+        return this.getAuthorizationInfo(contentId, cacheable, System::currentTimeMillis);
+    }
+
+    PublicContentAuthorizationInfo getAuthorizationInfo(String contentId, boolean cacheable, LongSupplier clock) {
+        long ttlSeconds = cacheable ? this.resolveAuthInfoCacheTtlSeconds() : 0L;
+        boolean useCache = ttlSeconds > 0;
+        long now = clock.getAsLong();
         String cacheKey = JacmsSystemConstants.CONTENT_AUTH_INFO_CACHE_PREFIX + contentId;
+        boolean expired = false;
+        if (useCache) {
+            Object cached = this.getCacheInfoManager().getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            if (cached instanceof PublicContentAuthorizationInfo) {
+                PublicContentAuthorizationInfo cachedInfo = (PublicContentAuthorizationInfo) cached;
+                if (now < cachedInfo.getExpiresAt()) {
+                    debug("hit", cacheKey, cachedInfo.getExpiresAt() - now);
+                    return cachedInfo;
+                }
+                expired = true;
+            }
+        }
+        PublicContentAuthorizationInfo authInfo = null;
         try {
             Content content = this.getContentManager().loadContent(contentId, true);
             if (null == content) {
@@ -129,14 +151,35 @@ public class ContentAuthorizationHelper implements IContentAuthorizationHelper {
                 return null;
             }
             authInfo = new PublicContentAuthorizationInfo(content, this.getLangManager().getLangs());
-            if (cacheable) {
+            if (useCache) {
+                authInfo.setExpiresAt(now + ttlSeconds * 1000L);
                 String[] groups = CmsCacheWrapperManager.getContentCacheGroups(contentId);
-                this.getCacheInfoManager().putInGroup(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey, groups);
+                this.getCacheInfoManager().putInCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey, authInfo, groups);
+                debug(expired ? "expired-refresh" : "miss", cacheKey, ttlSeconds * 1000L);
             }
         } catch (Throwable t) {
             _logger.error("error in getAuthorizationInfo for content {}", contentId, t);
         }
         return authInfo;
+    }
+
+    protected long resolveAuthInfoCacheTtlSeconds() {
+        return CacheTtlResolver.resolveTtlSeconds(this.authInfoCacheTtlSeconds, AUTH_INFO_CACHE_TTL_PROPERTY,
+                DEFAULT_AUTH_INFO_CACHE_TTL_SECONDS);
+    }
+
+    /**
+     * @param authInfoCacheTtlSeconds time to live of the cached info; null uses {@link #AUTH_INFO_CACHE_TTL_PROPERTY}
+     */
+    public void setAuthInfoCacheTtlSeconds(Long authInfoCacheTtlSeconds) {
+        this.authInfoCacheTtlSeconds = authInfoCacheTtlSeconds;
+    }
+
+    private static void debug(String event, String key, long millis) {
+        if (ApsDeepDebug.isTagEnabled(DEBUG_TAG)) {
+            ApsDeepDebug.print(DEBUG_TAG, event + " key#" + DigestUtils.sha256Hex(key).substring(0, 12)
+                    + " remainingOrTtlMillis=" + millis);
+        }
     }
 
     protected IContentManager getContentManager() {
@@ -175,5 +218,6 @@ public class ContentAuthorizationHelper implements IContentAuthorizationHelper {
     private ILangManager _langManager;
     private IAuthorizationManager _authorizationManager;
     private ICacheInfoManager cacheInfoManager;
+    private Long authInfoCacheTtlSeconds;
 
 }

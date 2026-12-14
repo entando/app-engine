@@ -40,6 +40,7 @@ import com.agiletec.aps.util.ApsProperties;
 import com.agiletec.aps.util.DateConverter;
 import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
 import com.agiletec.plugins.jacms.aps.system.services.content.IContentManager;
+import com.agiletec.plugins.jacms.aps.system.services.content.helper.ExpiringContentListCache;
 import com.agiletec.plugins.jacms.aps.system.services.content.model.Content;
 import java.util.ArrayList;
 import org.apache.commons.collections4.CollectionUtils;
@@ -168,7 +169,7 @@ class ContentListHelperIntegrationTest extends BaseTestCase {
             EntitySearchFilter filter = new EntitySearchFilter("DataInizio", true);
             filter.setOrder(EntitySearchFilter.DESC_ORDER);
             bean.addFilter(filter);
-            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx);
+            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx) + ExpiringContentListCache.KEY_SUFFIX;
             assertNull(this.springCacheManager.getCache(ICacheInfoManager.DEFAULT_CACHE_NAME).get(cacheKey));
 
             List<String> contents = this.helper.getContentsId(bean, reqCtx);
@@ -208,7 +209,7 @@ class ContentListHelperIntegrationTest extends BaseTestCase {
             EntitySearchFilter filter = new EntitySearchFilter("DataInizio", true);
             filter.setOrder(EntitySearchFilter.DESC_ORDER);
             bean.addFilter(filter);
-            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx);
+            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx) + ExpiringContentListCache.KEY_SUFFIX;
             assertNull(this.springCacheManager.getCache(ICacheInfoManager.DEFAULT_CACHE_NAME).get(cacheKey));
             List<String> contents = this.helper.getContentsId(bean, reqCtx);
             String[] expected = {"EVN193", "EVN192"};
@@ -251,7 +252,7 @@ class ContentListHelperIntegrationTest extends BaseTestCase {
             MockContentListTagBean bean = new MockContentListTagBean();
             bean.setContentType("ART");
 
-            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx);
+            String cacheKey = ContentListHelper.buildCacheKey(bean, reqCtx) + ExpiringContentListCache.KEY_SUFFIX;
             assertNull(this.springCacheManager.getCache(ICacheInfoManager.DEFAULT_CACHE_NAME).get(cacheKey));
 
             List<String> extractedContents = this.helper.getContentsId(bean, reqCtx);

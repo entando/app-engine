@@ -64,6 +64,7 @@ public class ContentRenderizationInfo implements Serializable {
 		clone.setCachedRenderedContent(this.getCachedRenderedContent());
 		clone.setRenderingLang(this.getRenderingLang());
 		clone.getAttributeValues().putAll(this.getAttributeValues());
+		clone.setExpiresAt(this.getExpiresAt());
 		return clone;
 	}
 	
@@ -150,6 +151,18 @@ public class ContentRenderizationInfo implements Serializable {
 		this._attributeValues = attributeValues;
 	}
     
+	/**
+	 * @return the instant (epoch milliseconds) after which this cached information must not be served; 0 when none was
+	 * recorded, which the dispenser treats as expired
+	 */
+	public long getExpiresAt() {
+		return _expiresAt;
+	}
+	
+	void setExpiresAt(long expiresAt) {
+		this._expiresAt = expiresAt;
+	}
+    
     public void replacePlaceholder(String placeholder, String finalToken) {
         if (StringUtils.isBlank(finalToken) || StringUtils.isBlank(this.getRenderedContent())) {
             return;
@@ -164,6 +177,7 @@ public class ContentRenderizationInfo implements Serializable {
 	private String _renderedContent;
 	private String _renderingLang;
 	private long _modelId;
+	private long _expiresAt;
 	
 	private Map<String, Object> _attributeValues = new HashMap<String, Object>();
 	

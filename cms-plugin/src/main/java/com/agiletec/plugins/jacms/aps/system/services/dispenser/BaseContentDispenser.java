@@ -21,6 +21,7 @@ import org.entando.entando.aps.system.services.cache.ICacheInfoManager;
 import org.entando.entando.ent.util.EntLogging.EntLogger;
 import org.entando.entando.ent.util.EntLogging.EntLogFactory;
 
+import com.agiletec.aps.system.ApsSystemUtils.ApsDeepDebug;
 import com.agiletec.aps.system.RequestContext;
 import com.agiletec.aps.system.SystemConstants;
 import com.agiletec.aps.system.common.AbstractService;
@@ -29,12 +30,14 @@ import com.agiletec.aps.system.services.authorization.IAuthorizationManager;
 import com.agiletec.aps.system.services.group.Group;
 import com.agiletec.aps.system.services.user.UserDetails;
 import com.agiletec.plugins.jacms.aps.system.JacmsSystemConstants;
+import com.agiletec.plugins.jacms.aps.system.services.cache.CacheTtlResolver;
 import com.agiletec.plugins.jacms.aps.system.services.content.IContentManager;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.IContentAuthorizationHelper;
 import com.agiletec.plugins.jacms.aps.system.services.content.helper.PublicContentAuthorizationInfo;
 import com.agiletec.plugins.jacms.aps.system.services.content.model.Content;
 import com.agiletec.plugins.jacms.aps.system.services.linkresolver.ILinkResolverManager;
 import com.agiletec.plugins.jacms.aps.system.services.renderer.IContentRenderer;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +52,10 @@ import org.springframework.beans.factory.annotation.Autowired;
  * @author M.Diana - E.Santoboni
  */
 public class BaseContentDispenser extends AbstractService implements IContentDispenser {
+
+    public static final String RENDER_CACHE_TTL_PROPERTY = "CMS_RENDER_CACHE_TTL_SECONDS";
+    public static final long DEFAULT_RENDER_CACHE_TTL_SECONDS = 60L;
+    public static final String DEBUG_TAG = "render-cache";
 
     private static final EntLogger _logger = EntLogFactory.getSanitizedLogger(BaseContentDispenser.class);
 
@@ -103,31 +110,66 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
 
     protected ContentRenderizationInfo getRenderizationInfo(PublicContentAuthorizationInfo authInfo,
             String contentId, long modelId, String langCode, UserDetails user, RequestContext reqCtx, boolean cacheable) {
+        return this.getRenderizationInfo(authInfo, contentId, modelId, langCode, user, reqCtx, cacheable,
+                System::currentTimeMillis);
+    }
+
+    ContentRenderizationInfo getRenderizationInfo(PublicContentAuthorizationInfo authInfo,
+            String contentId, long modelId, String langCode, UserDetails user, RequestContext reqCtx, boolean cacheable,
+            LongSupplier clock) {
+        long ttlSeconds = cacheable ? this.resolveRenderCacheTtlSeconds() : 0L;
+        boolean useCache = ttlSeconds > 0;
+        long now = clock.getAsLong();
         String cacheKey = BaseContentDispenser.getRenderizationInfoCacheKey(contentId, modelId, langCode, user);
-        ContentRenderizationInfo renderInfo = (cacheable)
-                ? (ContentRenderizationInfo) this.getCacheInfoManager().getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey) : null;
-        if (null != renderInfo) {
-            return renderInfo;
+        boolean expired = false;
+        if (useCache) {
+            Object cached = this.getCacheInfoManager().getFromCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey);
+            if (cached instanceof ContentRenderizationInfo cachedInfo) {
+                if (now < cachedInfo.getExpiresAt()) {
+                    debug("hit", cacheKey, cachedInfo.getExpiresAt() - now);
+                    return cachedInfo;
+                }
+                expired = true;
+            }
         }
+        ContentRenderizationInfo renderInfo = this.renderForUser(authInfo, contentId, modelId, langCode, user, reqCtx);
+        if (useCache && null != renderInfo) {
+            renderInfo.setExpiresAt(now + ttlSeconds * 1000L);
+            String[] groups = BaseContentDispenser.getRenderizationInfoCacheGroupsCsv(contentId, modelId).split(",");
+            this.getCacheInfoManager().putInCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey, renderInfo, groups);
+            debug(expired ? "expired-refresh" : "miss", cacheKey, ttlSeconds * 1000L);
+        }
+        return renderInfo;
+    }
+
+    private ContentRenderizationInfo renderForUser(PublicContentAuthorizationInfo authInfo, String contentId,
+            long modelId, String langCode, UserDetails user, RequestContext reqCtx) {
         try {
             List<Group> userGroups = (null != user) ? this.getAuthorizationManager().getUserGroups(user) : new ArrayList<>();
             if (authInfo.isUserAllowed(userGroups)) {
-                renderInfo = this.getBaseRenderizationInfo(authInfo, contentId, modelId, langCode, user, reqCtx);
-            } else {
-                String renderedContent = "Current user '" + ((null != user) ? user.getUsername() : "null") + "' can't view this content";
-                Content contentToRender = this.getContentManager().loadContent(contentId, true);
-                renderInfo = new ContentRenderizationInfo(contentToRender, renderedContent, modelId, langCode, null);
-                renderInfo.setRenderedContent(renderedContent);
+                return this.getBaseRenderizationInfo(authInfo, contentId, modelId, langCode, user, reqCtx);
             }
+            String renderedContent = "Current user '" + ((null != user) ? user.getUsername() : "null") + "' can't view this content";
+            Content contentToRender = this.getContentManager().loadContent(contentId, true);
+            ContentRenderizationInfo renderInfo = new ContentRenderizationInfo(contentToRender, renderedContent, modelId, langCode, null);
+            renderInfo.setRenderedContent(renderedContent);
+            return renderInfo;
         } catch (Throwable t) {
             _logger.error("Error while rendering content {}", contentId, t);
             return null;
         }
-        if (cacheable) {
-            String[] groups = BaseContentDispenser.getRenderizationInfoCacheGroupsCsv(contentId, modelId).split(",");
-            this.getCacheInfoManager().putInCache(ICacheInfoManager.DEFAULT_CACHE_NAME, cacheKey, renderInfo, groups);
+    }
+
+    protected long resolveRenderCacheTtlSeconds() {
+        return CacheTtlResolver.resolveTtlSeconds(this.renderCacheTtlSeconds, RENDER_CACHE_TTL_PROPERTY,
+                DEFAULT_RENDER_CACHE_TTL_SECONDS);
+    }
+
+    private static void debug(String event, String key, long millis) {
+        if (ApsDeepDebug.isTagEnabled(DEBUG_TAG)) {
+            ApsDeepDebug.print(DEBUG_TAG, event + " key#" + DigestUtils.sha256Hex(key).substring(0, 12)
+                    + " remainingOrTtlMillis=" + millis);
         }
-        return renderInfo;
     }
 
     @Override
@@ -271,6 +313,13 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
         this.cacheInfoManager = cacheInfoManager;
     }
 
+    /**
+     * @param renderCacheTtlSeconds time to live of the cached render-info; null uses {@link #RENDER_CACHE_TTL_PROPERTY}
+     */
+    public void setRenderCacheTtlSeconds(Long renderCacheTtlSeconds) {
+        this.renderCacheTtlSeconds = renderCacheTtlSeconds;
+    }
+
     private IContentAuthorizationHelper _contentAuthorizationHelper;
 
     private IContentRenderer _contentRenderer;
@@ -279,5 +328,6 @@ public class BaseContentDispenser extends AbstractService implements IContentDis
     private IAuthorizationManager _authorizationManager;
     
     private transient ICacheInfoManager cacheInfoManager;
+    private Long renderCacheTtlSeconds;
 
 }
