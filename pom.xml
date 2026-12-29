@@ -10,7 +10,7 @@
     <groupId>org.entando</groupId>
 
     <artifactId>app-engine</artifactId>
-    <version>7.5.4-SNAPSHOT</version>
+    <version>7.5.5-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -83,10 +83,10 @@
         <test.database.port.url>jdbc:derby:memory:testPort;create=true</test.database.port.url>
         <test.database.serv.url>jdbc:derby:memory:testServ;create=true</test.database.serv.url>
         <!--dependency versions-->
-        <spring.version>6.2.1</spring.version>
-        <springsecurity.version>6.3.10</springsecurity.version>
+        <spring.version>6.2.19</spring.version>
+        <springsecurity.version>6.5.11</springsecurity.version>
         <!-- Spring Security OAuth2 integrated into main Spring Security 6 -->
-        <struts2.version>7.0.3</struts2.version>
+        <struts2.version>7.5.1</struts2.version>
         <jackson.version>2.16.2</jackson.version>
         <jackson-databind.version>2.16.2</jackson-databind.version>
         <hibernate-validator-version>8.0.1.Final</hibernate-validator-version>
@@ -102,7 +102,7 @@
         <commons-codec.version>1.16.1</commons-codec.version>
         <commons-collections.version>3.2.2</commons-collections.version>
         <commons-dbcp2.version>2.9.0</commons-dbcp2.version>
-        <freemarker.version>2.3.34</freemarker.version>
+        <freemarker.version>2.3.35</freemarker.version>
         <commons-validator.version>1.9.0</commons-validator.version>
         <jakarta.servlet.jsp.jstl.version>3.0.1</jakarta.servlet.jsp.jstl.version>
         <assertj-core.version>3.20.2</assertj-core.version>
@@ -117,7 +117,7 @@
         <log4j2slf4j.version>2.20.0</log4j2slf4j.version>
         <jettison.version>1.5.4</jettison.version>
         <httpclient.version>4.5.14</httpclient.version>
-        <httpclient5.version>5.5</httpclient5.version>
+        <httpclient5.version>5.6.6</httpclient5.version>
         <jaxb-impl.version>3.0.1</jaxb-impl.version>
         <jaxb-xjc.version>3.0.1</jaxb-xjc.version>
         <derby.version>10.16.1.1</derby.version>
@@ -137,7 +137,7 @@
         <jdom2.version>2.0.6.1</jdom2.version>
         <javassist.version>3.28.0-GA</javassist.version>
         <velocity.version>2.4.1</velocity.version>
-        <ognl.version>3.3.5</ognl.version>
+        <ognl.version>3.4.17</ognl.version>
         <commons-io.version>2.19.0</commons-io.version>
         <classgraph.version>4.8.172</classgraph.version>
         <commons-lang3.version>3.18.0</commons-lang3.version>
@@ -195,9 +195,11 @@
         <protobuf-java.version>3.25.5</protobuf-java.version>
         <xercesImpl.version>2.12.2</xercesImpl.version>
         <junrar.version>7.4.1</junrar.version>
-        <netty.version>4.1.125.Final</netty.version>
+        <netty.version>4.1.142.Final</netty.version>
+        <netty-tcnative.version>2.0.86.Final</netty-tcnative.version>
+        <bouncycastle.version>1.87</bouncycastle.version>
 <!--        <commons-fileupload.version>1.6.0</commons-fileupload.version>-->
-        <commons-fileupload2.version>2.0.0-M4</commons-fileupload2.version>
+        <commons-fileupload2.version>2.0.0-M5</commons-fileupload2.version>
 <!--    This needs to be tested. Fix CVE-2024-31391 CVE-2024-52012 CVE-2025-24814 CVE-2023-50298 -->
         <solr-solrj.version>9.8.0</solr-solrj.version>
         <!--
@@ -1576,6 +1578,48 @@
                 <groupId>io.netty</groupId>
                 <artifactId>netty-transport-native-unix-common</artifactId>
                 <version>${netty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-resolver-dns</artifactId>
+                <version>${netty.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-codec-dns</artifactId>
+                <version>${netty.version}</version>
+            </dependency>
+            <!-- transitive via ZooKeeper: keep aligned with the tcnative version ${netty.version} is built against -->
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-tcnative-boringssl-static</artifactId>
+                <version>${netty-tcnative.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-tcnative-classes</artifactId>
+                <version>${netty-tcnative.version}</version>
+            </dependency>
+            <!-- transitive via Tika: keep the Bouncy Castle modules on the same version -->
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcpkix-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcutil-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcjmail-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
             </dependency>
 <!--            <dependency>-->
 <!--                <groupId>commons-fileupload</groupId>-->
